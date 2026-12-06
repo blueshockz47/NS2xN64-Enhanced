@@ -43,9 +43,14 @@ static bool store(const std::string& path,const std::string& value){
 }
 Display readDisplay(const std::string& path){
  std::string data;
- return readBounded(path,data)&&data=="full2x\n"?Display::Full2x:Display::Original;
+ if(!readBounded(path,data))return Display::Original;
+ if(data=="full2x\n")return Display::Full2x;
+ if(data=="performance\n")return Display::Performance;
+ return Display::Original;
 }
-bool writeDisplay(const std::string& path,Display mode){return store(path,mode==Display::Full2x?"full2x\n":"original\n");}
+bool writeDisplay(const std::string& path,Display mode){
+ return store(path,mode==Display::Full2x?"full2x\n":mode==Display::Performance?"performance\n":"original\n");
+}
 bool readSmb(const std::string& path,ns2smb::Config& out){
  std::string data;return readBounded(path,data)&&ns2smb::parse(data,out);
 }

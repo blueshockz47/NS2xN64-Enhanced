@@ -1,20 +1,21 @@
 # NS2xN64 Enhanced
 
-A Nintendo 64 frontend for **Nintendo Switch 2**, with the SwitchNest Liquid Glass library and a pinned Mupen64Plus-Next core. This is the first **v0.1.2-Test** build, not a stable release.
+A Nintendo 64 frontend for **Nintendo Switch 2**, with the SwitchNest Liquid Glass library and a pinned Mupen64Plus-Next core. This is the **v0.1.3 Menu & NAS Test** build, not a stable release.
 
 ## Install
 
 1. Extract the install ZIP to the SD card. The app goes in `switch/NS2xN64/NS2xN64.nro`.
 2. Put legally obtained uncompressed `.z64`, `.v64`, or `.n64` cartridges in `roms/n64/`.
-3. Launch through your compatible Switch 2 homebrew environment. **A** starts a title. The original, redistributable diagnostic cartridge in the kit can be used without a commercial game.
+3. Launch through your compatible Switch 2 homebrew environment. **A** starts an SD title or opens the NAS action menu. To upgrade, replace only the NRO and keep your saves and settings. The original, redistributable diagnostic cartridge in the kit can be used without a commercial game.
 
 ## NAS
 
-Click the right stick (**R3**) in the library to open **Settings**. Enter the NAS IPv4 address, share, optional folder, username, password, and optional domain. Pick **Save NAS settings**. The system keyboard masks the password and the page never displays it. The app saves the details in `switch/NS2xN64/smb.conf` on your SD card; do not share that file. Use a dedicated read-only account on a trusted local network.
+Press **Y** in the library, then **R** for **NAS / SMB**. Enter the NAS IPv4 address, share, optional folder, username, password, and optional domain. Pick **Save NAS settings**. The system keyboard masks the password and the page never displays it. The app saves the details in `switch/NS2xN64/smb.conf` on your SD card; do not share that file. Use a dedicated read-only account on a trusted local network.
 
 - Press **R** to open NAS and refresh automatically. Press **X** to retry, or **L** for the SD library.
 - SMB2/3 is authenticated and signed; guest access and SMB1 are not supported. Use an IPv4 address, not a hostname.
-- A cartridge is copied to RAM before starting, not to the SD card. The NAS is not accessed during play. Cartridge saves are written to SD and share a save identity across sources and byte orders.
+- Select a NAS title with **A**. Press **X · Launch game** to load it into RAM without keeping an SD copy, or **Y · Copy to SD** to save it to `roms/n64/` for offline play. **B** goes back or cancels an active transfer. Copy refuses to overwrite an existing title. Use **L** in the library to find the offline copy.
+- The NAS is not accessed during play. Cartridge saves remain on SD and share a save identity across sources and byte orders.
 
 ## Controls
 
@@ -26,18 +27,25 @@ Click the right stick (**R3**) in the library to open **Settings**. Enter the NA
 | Right stick | C buttons |
 | L / R | N64 L / R |
 | ZL or ZR | N64 Z |
-| L3 + R3 | Pause / resume |
-| X while paused | Save cartridge data and return to the library |
+| Y in library | Open Settings (R3 also works) |
+| − in game | Open the game menu (L3 + R3 also works) |
+| D-pad / A in game menu | Navigate / select |
+| B in game menu | Resume |
 
 ## Default playback profile
 
-The Prism 64 KaiHEN tile is bundled. Games keep 4:3 and present at 640×480, with GLideN64 at 1× native internal resolution, HLE RSP, and cached interpreter. Framebuffer emulation and upstream per-game fixes remain enabled. Extra antialiasing and high-resolution texture packs are off. Press **Y** in the library or change **Game display** in Settings to switch between **Original 4:3 (1×)** and **Full Screen 2×**. Full Screen stretches to the full display without a widescreen patch and uses a 1280×960 game output. It costs more GPU time, so Original remains the first-launch default. The selection applies on the next launch. Menu text uses device-pixel font rasterization and alignment. The defaults follow [Libretro's Mupen64Plus-Next documentation](https://docs.libretro.com/library/mupen64plus/) and were cross-checked against the pinned option implementation.
+The Prism 64 KaiHEN tile is bundled. Games keep 4:3 and present at 640×480, with GLideN64 at 1× native internal resolution, HLE RSP, and cached interpreter. Framebuffer emulation and upstream per-game fixes remain enabled. Extra antialiasing and high-resolution texture packs are off. Press **Y → Game display** to choose:
+- **Original 4:3** (first-launch default): 640×480 game output, native scale.
+- **Performance**: 320×240 game output with the original 4:3 aspect ratio, for games that struggle at higher resolutions.
+- **Full Screen 2×**: 1280×960 game output at 2× native rendering. Stretches to fill the display without changing game logic.
+
+The display setting applies on the next launch. The game loop can run a second core step after a brief delay without adding a second on-screen draw. The pause menu reports **emulation pace**, not distinct game frames: a game that originally draws at 20 or 30 FPS can be at full speed. This build does not force any title to 60 FPS. Menu text uses device-pixel font rasterization and alignment. The defaults follow [Libretro's Mupen64Plus-Next documentation](https://docs.libretro.com/library/mupen64plus/) and were cross-checked against the pinned option implementation.
 
 Core audio is 44.1 kHz stereo. The app preserves the core's PAL/NTSC rate and resamples to the console's reported rate (normally 48 kHz). Six 512-frame blocks are primed before playback (64 ms at 48 kHz); eight output slots cap the queued audio. The larger buffer is intended to absorb brief stalls, not to increase game speed. Simulated buffering and diagnostic playback passed computer tests; audible output and game speed still need Switch 2 hardware testing.
 
 ## Test status
 
-Native Ounce SDK build passed. On Linux, the real core rendered **180 video frames and emitted 131,088 stereo audio frames per run**, across three consecutive open/close cycles using the original diagnostic ROM. ROM byte order, bounded audio buffering, and authenticated signed SMB2 listing/read passed computer tests. Try first with the diagnostic cartridge on SD and NAS, then play an owned game for a few minutes. The test cartridge shows color bars and emits a tone; use low volume.
+Native Ounce SDK build passed. On Linux, the real core rendered **180 video frames and emitted 131,088 stereo audio frames per run**, across three consecutive open/close cycles for each of the three display modes using the original diagnostic ROM. ROM byte order, bounded audio buffering, and authenticated signed SMB2 listing/read and byte-exact SD copying passed computer tests. Try first with the diagnostic cartridge on SD and NAS, then play an owned game for a few minutes. The test cartridge shows color bars and emits a tone; use low volume.
 
 The cached interpreter does not use a dynamic recompiler. Real-game performance, compatibility, controls, display timing and audible playback are **not yet verified on a Switch 2**. This build does not claim full speed or glitch-free audio across the library. One controller, cartridge saves, no save states, no commercial ROMs, and no BIOS downloads.
 

@@ -12,3 +12,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc tests/defaults_test.cpp -o "$tmp/
 "$tmp/defaults"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc -DNS2N64_PARSE_ONLY tests/settings_test.cpp src/settings.cpp src/ns2_smb.cpp -o "$tmp/settings"
 "$tmp/settings"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc tests/pacing_test.cpp -o "$tmp/pace"
+"$tmp/pace"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc -DNS2N64_PARSE_ONLY tests/sd_copy_test.cpp src/sd_copy.cpp src/ns2_smb.cpp -o "$tmp/copy"
+"$tmp/copy"

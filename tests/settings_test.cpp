@@ -15,6 +15,11 @@ int main(){
  assert(ns64::writeDisplay(d,ns64::Display::Original));
  assert(ns64::readDisplay(d)==ns64::Display::Original);
  assert(!std::strcmp(ns64::coreOption("mupen64plus-EnableNativeResFactor",ns64::Display::Full2x),"2"));
+ assert(ns64::writeDisplay(d,ns64::Display::Performance));
+ assert(ns64::readDisplay(d)==ns64::Display::Performance);
+ assert(!std::strcmp(ns64::coreOption("mupen64plus-43screensize",ns64::Display::Performance),"320x240"));
+ constexpr auto fast=ns64::game_surface(ns64::Display::Performance);
+ static_assert(fast.w==320&&fast.h==240);
  auto x=ns64::viewport(ns64::Display::Original,640,480),y=ns64::viewport(ns64::Display::Full2x,1280,960);
  assert(x.x==160&&x.y==0&&x.w==960&&x.h==720);
  assert(y.x==0&&y.y==0&&y.w==1280&&y.h==720);

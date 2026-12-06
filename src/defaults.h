@@ -16,6 +16,7 @@ inline const char* coreOption(std::string_view key,Display mode=Display::Origina
    if(key=="43screensize")return "1280x960";
    if(key=="EnableNativeResFactor")return "2";
  }
+ if(mode==Display::Performance&&key=="43screensize")return "320x240";
  struct Option {std::string_view name;const char* value;};
  constexpr Option profile[]={
    {"cpucore","cached_interpreter"},{"rdp-plugin","gliden64"},{"rsp-plugin","hle"},

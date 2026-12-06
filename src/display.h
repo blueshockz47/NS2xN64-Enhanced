@@ -3,10 +3,10 @@
 #include <algorithm>
 #include <cmath>
 namespace ns64 {
-enum class Display { Original, Full2x };
+enum class Display { Original, Full2x, Performance };
 struct Surface { unsigned w,h; };
 constexpr Surface game_surface(Display mode){
- return mode==Display::Full2x?Surface{1280,960}:Surface{640,480};
+ return mode==Display::Full2x?Surface{1280,960}:mode==Display::Performance?Surface{320,240}:Surface{640,480};
 }
 struct Rect {float x,y,w,h;};
 inline Rect viewport(Display mode,unsigned w,unsigned h){
