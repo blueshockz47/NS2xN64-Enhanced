@@ -42,7 +42,7 @@ Open **NAS → Y Settings** (or **Y → L** from the SD library). Enter the NAS 
 - **General → Game Display:** **ParaLLEl-N64 + Glide64** defaults to **1× (320×240), 4:3**. Choose **Render resolution → 2×** for a real 640×480 render target. **Fullscreen** is separate and stretches either resolution to fill the screen. An existing explicit core preference is kept. **Mupen64Plus-Next + GLideN64** remains selectable and supports Performance (320×240), Original (640×480), and Full Screen 2× (1280×960). Changes take effect at the next launch.
 - **General → Emulation:** Auto JIT checks availability using the installed loader's supported API; Safe interpreter stays available. Pause to see the active CPU mode and emulation pace. No loader or firmware changes are performed.
 - **General → Interface / FPS counter:** Off by default. When on, it reports how many game video frames the core submits per second. It does not force the game to run at 60 FPS.
-- **General → Interface / Moving XMB waves:** On by default; turn motion off in Display for a static background.
+- **General → Interface / Moving XMB waves:** On by default; turn motion off in General for a static background.
 - **Audio:** Stereo is on by default and can be muted. Regional tempo is preserved. The front end resamples to the console's reported rate (normally 48 kHz) and primes six 512-frame blocks.
 - **Controllers:** Use **Button mapping** to reassign N64 A, B, Z, L, R and Start, or press **X** there to restore defaults. The layout applies to both players without changing library buttons. Choose **Pair Two Joy-Con** and press **SL + SR** on each sideways Joy-Con. Only games with built-in local multiplayer use the second controller. The app maps each analog stick independently. On a single Joy-Con, hold **SL + SR** and click the stick to pause. To use the C buttons, hold the stick click and use the face buttons.
 
@@ -77,4 +77,12 @@ Run `bash tools/build.sh` with devkitA64, the Ounce Switch 2 SDK, and their Swit
 - [ParaLLEl-N64](https://github.com/libretro/parallel-n64/tree/c994dee138110a7386e3539d94222c14730a2a50), including the Glide64 renderer.
 - [libsmb2](https://github.com/sahlberg/libsmb2) for signed network reads.
 - Open Sans is an unmodified font asset with its own license under `assets/fonts/`.
-- NS2xN64 frontend is GPL-2.0-or-later; bundled components retain their original licenses. Not affiliated with Nintendo.
+## License
+
+The NS2xN64 frontend is licensed under [GPL-2.0-or-later](LICENSE). Bundled dependencies and assets retain their own licenses. Not affiliated with Nintendo.
+
+## Support
+
+[![Buy me a coffee on Ko-fi](https://img.shields.io/badge/Ko--fi-Buy%20me%20a%20coffee-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/blueshockz47)
+
+Support is optional. Thanks for trying NS2xN64!
