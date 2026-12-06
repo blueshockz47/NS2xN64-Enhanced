@@ -1,0 +1,11 @@
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -2216,7 +2216,7 @@
+       glsm_ctl(GLSM_CTL_STATE_UNBIND, NULL);
+    }
+ 
+-   return true;
++   return !!retro_savestate_result;
+ }
+ 
+ //Needed to be able to detach controllers for Lylat Wars multiplayer

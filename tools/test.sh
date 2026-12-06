@@ -23,3 +23,5 @@ if [[ $# -ge 2 ]]; then
  g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc tests/catalog_test.cpp -o "$tmp/catalog"
  "$tmp/catalog" "$2"
 fi
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc tests/save_states_test.cpp src/save_states.cpp -o "$tmp/states"
+"$tmp/states"

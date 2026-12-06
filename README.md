@@ -1,6 +1,6 @@
 # NS2xN64 Enhanced
 
-A Nintendo 64 frontend for **Nintendo Switch 2**. This is the private **v0.1.7 Preview**, not a stable release. The library uses the NS2xPCSX button layout with N64 colors, moving XMB-style waves, and a controller badge whose stick follows the joystick or D-pad.
+A Nintendo 64 frontend for **Nintendo Switch 2**. This is the private **v0.1.8 Preview**, not a stable release. The library uses the NS2xPCSX button layout with N64 colors, moving XMB-style waves, and a controller badge whose stick follows the joystick or D-pad.
 
 ## Install
 
@@ -39,14 +39,22 @@ Open **NAS → Y Settings** (or **Y → L** from the SD library). Enter the NAS 
 
 ## Settings
 
-- **Display:** **ParaLLEl-N64 + Glide64** defaults to **1× (320×240), 4:3**. Choose **Render resolution → 2×** for a real 640×480 render target. **Fullscreen** is separate and stretches either resolution to fill the screen. An existing explicit core preference is kept. **Mupen64Plus-Next + GLideN64** remains selectable and supports Performance (320×240), Original (640×480), and Full Screen 2× (1280×960). Changes take effect at the next launch.
-- **CPU engine:** Auto JIT checks availability using the installed loader's supported API; Safe interpreter stays available. Pause to see the active CPU mode and emulation pace. No loader or firmware changes are performed.
-- **FPS counter:** Off by default. When on, it reports how many game video frames the core submits per second. It does not force the game to run at 60 FPS.
-- **Moving XMB waves:** On by default; turn motion off in Display for a static background.
+- **General → Game Display:** **ParaLLEl-N64 + Glide64** defaults to **1× (320×240), 4:3**. Choose **Render resolution → 2×** for a real 640×480 render target. **Fullscreen** is separate and stretches either resolution to fill the screen. An existing explicit core preference is kept. **Mupen64Plus-Next + GLideN64** remains selectable and supports Performance (320×240), Original (640×480), and Full Screen 2× (1280×960). Changes take effect at the next launch.
+- **General → Emulation:** Auto JIT checks availability using the installed loader's supported API; Safe interpreter stays available. Pause to see the active CPU mode and emulation pace. No loader or firmware changes are performed.
+- **General → Interface / FPS counter:** Off by default. When on, it reports how many game video frames the core submits per second. It does not force the game to run at 60 FPS.
+- **General → Interface / Moving XMB waves:** On by default; turn motion off in Display for a static background.
 - **Audio:** Stereo is on by default and can be muted. Regional tempo is preserved. The front end resamples to the console's reported rate (normally 48 kHz) and primes six 512-frame blocks.
 - **Controllers:** Use **Button mapping** to reassign N64 A, B, Z, L, R and Start, or press **X** there to restore defaults. The layout applies to both players without changing library buttons. Choose **Pair Two Joy-Con** and press **SL + SR** on each sideways Joy-Con. Only games with built-in local multiplayer use the second controller. The app maps each analog stick independently. On a single Joy-Con, hold **SL + SR** and click the stick to pause. To use the C buttons, hold the stick click and use the face buttons.
 
 ParaLLEl uses the existing `switch/NS2xN64/lab-saves/` slot. Mupen continues to use `saves/`. Choosing a core never migrates or deletes the other core's saves.
+
+## Save states
+
+1. In a game, click **L3 + R3**, select **Save / Load State** and choose one of ten slots with the D-pad. A sideways Joy-Con opens the game menu with **SL + SR + stick click**.
+2. **X** saves to the highlighted slot. Press **X** again to replace an occupied slot; **B** cancels. **Y**, then **Y** again, loads a saved slot. **B** returns to the pause menu.
+3. States are separate from regular cartridge saves and live under `switch/NS2xN64/states/`. Each exact cartridge and core has its own slots, shared between SD and NAS. Loading a state restores gameplay but preserves current cartridge-save memory. Keep using the game's own save system for long-term saves.
+
+States are off during cheat/patch sessions. Saved data is checked for its ROM, core, size and integrity before loading. A verified replacement keeps the last version of that slot as a recovery copy; the app offers it when the current file is missing. States from other emulators and manual state-file imports are unsupported.
 
 ## Offline patches
 
@@ -58,7 +66,7 @@ Place `<exact cartridge filename>.patch` in `switch/NS2xN64/patches/` (also work
 
 ## Verification
 
-Native Switch 2 compilation and computer tests passed before delivery. The host harness exercises both cores using an original diagnostic cartridge, checks patch application and absence of leakage on the next launch, and verifies that patched sessions do not write saves. Host diagnostics confirm the four ParaLLEl resolution/aspect combinations. Host framebuffer previews also cover Settings, the built-in catalog and remapping. The new build's physical pairing, title compatibility, FPS and audio must still be checked on Switch 2 hardware. ParaLLEl was selected based on the owner's successful render test of the preceding Core Lab build.
+Native Switch 2 compilation and computer tests passed before delivery. Both cores wrote and restored real save states in slots 1 and 10; unit tests exercised all ten slots, cross-core refusal, corruption and interrupted-overwrite recovery. The host harness exercises both cores using an original diagnostic cartridge, checks patch application and absence of leakage on the next launch, and verifies that patched sessions do not write saves. Host diagnostics confirm the four ParaLLEl resolution/aspect combinations. Host framebuffer previews also cover Settings, the built-in catalog and remapping. The new build's physical pairing, title compatibility, FPS and audio must still be checked on Switch 2 hardware. ParaLLEl was selected based on the owner's successful render test of the preceding Core Lab build.
 
 ## Build and credits
 

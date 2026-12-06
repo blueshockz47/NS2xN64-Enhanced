@@ -12,6 +12,7 @@
 #include "touch_gate.h"
 #include "cheat_patch.h"
 #include "builtin_cheats.h"
+#include "save_states.h"
 #include "joycon.h"
 #include "exit_confirm.h"
 #include <EGL/egl.h>
@@ -51,6 +52,10 @@ static bool inCore=false,started=false,paused=false;
 static ns64::Display displayMode=ns64::Display::Original;
 static std::string smbPath,displayPath,cpuPath;
 static bool showFps=false,soundOn=true,patchSession=false,secondController=false;
+static bool stateFault=false;
+static std::string statesRoot;
+namespace states=ns64::states;
+using StateSlots=std::array<states::Slot,states::slots>;
 static std::string optionsPath,presentationPath,controlsPath;
 static ns64::Controls controlMap=ns64::defaultControls;
 static ns64::Presentation presentation;
@@ -185,7 +190,7 @@ static bool load_save(const std::string& path,void* d,size_t n){
  fclose(f);if(ok)memcpy(d,v.data(),n);return ok;
 }
 static bool save(){
- if(!inCore||patchSession)return true;
+ if(!inCore||patchSession||stateFault)return true;
  auto* d=static_cast<uint8_t*>(engine->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM));const auto n=engine->retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
  if(!d||!n||n>1024*1024)return false;
  uint64_t h=ns64::game_id(d,n);if(h==savedKey)return true;
@@ -206,7 +211,7 @@ static void close_game(){
 #ifdef __SWITCH__
  ns64_release_jit();
 #endif
- audio_off();inCore=started=paused=activeJit=kartProfile=patchSession=false;hw={};gfx::game(0,0,false);
+ audio_off();inCore=started=paused=activeJit=kartProfile=patchSession=stateFault=false;hw={};gfx::game(0,0,false);
 }
 static bool boot(std::vector<uint8_t>& rom,const std::string& name,const ns64::CheatPatch* patch=nullptr){
  if(!ns64::normalize(rom.data(),rom.size()))return false;
@@ -241,6 +246,56 @@ static bool boot(std::vector<uint8_t>& rom,const std::string& name,const ns64::C
  if(!std::isfinite(av.timing.sample_rate)||av.timing.sample_rate<8000||av.timing.sample_rate>192000)av.timing.sample_rate=ns64::coreAudioRate;
  if(patch)engine->retro_cheat_set(0,true,patch->codes.c_str());
  coreFrames=audioFrames=0;current=name;audio_on();return true;
+}
+static states::Identity state_id(){
+ return {gameKey,activeAlt?states::parallelV1:states::mupenV1};
+}
+static size_t state_size(){
+ if(!inCore||patchSession||stateFault||!coreFrames)return 0;
+ const size_t n=engine->retro_serialize_size();
+ return n>states::maxBytes?0:n;
+}
+static bool capture_state(size_t n,std::vector<uint8_t>& out){
+ if(!n||n>states::maxBytes)return false;
+ try{out.assign(n,0);}catch(...){return false;}
+ glBindFramebuffer(GL_FRAMEBUFFER,gfx::target());
+ buttons={};axes={};
+ return engine->retro_serialize(out.data(),out.size());
+}
+static bool save_state(int slot){
+ std::vector<uint8_t> bytes;
+ const auto n=state_size();
+ return n&&states::makeFolder(statesRoot)&&capture_state(n,bytes)&&
+    states::write(states::pathFor(statesRoot,state_id(),slot),state_id(),bytes);
+}
+enum class LoadState { Loaded, Invalid, Rejected, Halt };
+static LoadState load_state(int slot){
+ std::vector<uint8_t> incoming,rollback;
+ const auto n=state_size();
+ if(!n||!states::read(states::pathFor(statesRoot,state_id(),slot),state_id(),n,incoming))return LoadState::Invalid;
+ const auto saveSize=engine->retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
+ const auto* data=static_cast<uint8_t*>(engine->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM));
+ if(saveSize>1024*1024||(!data&&saveSize))return LoadState::Rejected;
+ std::vector<uint8_t> cart;
+ try{if(saveSize)cart.assign(data,data+saveSize);}catch(...){return LoadState::Rejected;}
+ if(!capture_state(n,rollback))return LoadState::Rejected;
+ auto apply=[&](const std::vector<uint8_t>& bytes){
+   glBindFramebuffer(GL_FRAMEBUFFER,gfx::target());
+   return engine->retro_unserialize(bytes.data(),bytes.size());
+ };
+ const bool loaded=apply(incoming);
+ const bool recovered=loaded||apply(rollback);
+ auto* currentData=static_cast<uint8_t*>(engine->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM));
+ const bool saveIntact=!saveSize||(currentData&&engine->retro_get_memory_size(RETRO_MEMORY_SAVE_RAM)==saveSize);
+ if(saveIntact&&saveSize)memcpy(currentData,cart.data(),saveSize);
+ if(!recovered||!saveIntact){stateFault=true;return LoadState::Halt;}
+ return loaded?LoadState::Loaded:LoadState::Rejected;
+}
+static StateSlots state_slots(){
+ StateSlots statuses{};
+ const auto n=state_size();
+ if(n)for(int i=0;i<states::slots;++i)statuses[i]=states::inspect(states::pathFor(statesRoot,state_id(),i),state_id(),n);
+ return statuses;
 }
 struct Queue {
  std::thread worker;
@@ -340,11 +395,12 @@ static void menu_row(int y,const char* name,const std::string& value,bool select
 }
 static void centered(int,int,int,int,unsigned,const std::string&);
 static constexpr int displayTab=0,audioTab=1,controlsTab=2,nasTab=3;
+enum GeneralRow { CoreChoice,CpuChoice,ResolutionChoice,FullscreenChoice,FpsChoice,MotionChoice };
 static void settings(ns2smb::Config& cfg,int tab,int selected,const std::string& msg,bool mapping=false){
  gfx::panel(0,0,1280,720,0,0x0806129c);
  gfx::panel(218,50,844,620,26,0x282044fc,true);
  gfx::text(259,74,34,white,"Settings");
- const char* labels[]={"Display","Audio","Controllers","NAS / SMB"};
+ const char* labels[]={"General","Audio","Controllers","NAS / SMB"};
  const char* descriptions[]={"Choose how your games run","Playback and stereo sound","Local controllers and button layout","Configure your network library"};
  gfx::text(260,123,17,lilac,descriptions[tab]);
  gfx::panel(260,150,760,43,13,0x443368f4);
@@ -360,13 +416,16 @@ static void settings(ns2smb::Config& cfg,int tab,int selected,const std::string&
  }
  keycap(979,156,33,"R");
  if(tab==displayTab){
-   menu_row(218,selectedAlt?"Render resolution":names[0],selectedAlt?(presentation.alt2x?"2×  /  640 × 480":"1×  /  320 × 240"):std::string(mode_label())+"  /  "+mode_detail(),selected==0);
-   menu_row(266,"CPU engine",autoJit?"Auto JIT (recommended)":"Safe interpreter",selected==1);
-   menu_row(314,"Emulator core",selectedAlt?"ParaLLEl-N64 + Glide64":"Mupen64Plus-Next + GLideN64",selected==2);
-   menu_row(362,"FPS counter",showFps?"On  /  Game video frames per second":"Off",selected==3);
-   if(selectedAlt)menu_row(410,"Fullscreen",presentation.altFull?"On  /  Fill screen (stretched)":"Off  /  Original 4:3",selected==4);
-   menu_row(selectedAlt?458:410,"Moving XMB waves",presentation.motion?"On":"Off  /  Still background",selected==(selectedAlt?5:4));
-   gfx::text(273,514,17,muted,"Game display changes apply to the next launch. Saves stay separate.");
+   gfx::text(268,201,13,aqua,"EMULATION");
+   menu_row(223,"Emulator core",selectedAlt?"ParaLLEl-N64 + Glide64":"Mupen64Plus-Next + GLideN64",selected==CoreChoice);
+   menu_row(269,"CPU engine",autoJit?"Auto JIT (recommended)":"Safe interpreter",selected==CpuChoice);
+   gfx::text(268,318,13,aqua,"GAME DISPLAY");
+   menu_row(340,selectedAlt?"Render resolution":names[0],selectedAlt?(presentation.alt2x?"2×  /  640 × 480":"1×  /  320 × 240"):std::string(mode_label())+"  /  "+mode_detail(),selected==ResolutionChoice);
+   if(selectedAlt)menu_row(386,"Fullscreen",presentation.altFull?"On  /  Fill screen (stretched)":"Off  /  Original 4:3",selected==FullscreenChoice);
+   const int interface=selectedAlt?435:389;
+   gfx::text(268,interface,13,aqua,"INTERFACE");
+   menu_row(interface+22,"FPS counter",showFps?"On  /  Game video frames per second":"Off",selected==FpsChoice);
+   menu_row(interface+68,"Moving XMB waves",presentation.motion?"On":"Off  /  Still background",selected==MotionChoice);
  }else if(tab==audioTab){
    menu_row(222,"Game sound",soundOn?"On  /  Stereo":"Muted",selected==0);
    gfx::text(273,298,18,muted,"Sound follows the game's original tempo.");
@@ -392,30 +451,54 @@ static void settings(ns2smb::Config& cfg,int tab,int selected,const std::string&
      menu_row(209+(i-1)*47,names[i],value,i==selected);
    }
  }
- gfx::text(261,551,17,lilac,msg,757);
+ gfx::text(261,556,17,lilac,msg,757);
  gfx::panel(260,590,760,1,1,0x8c79b095);
  binding(260,611,166,"A",tab==nasTab||(tab==controlsTab&&!mapping)?"Select":"Change",true);
  binding(450,611,214,"D-pad","Navigate",false,58);
  binding(865,611,155,"B","Back");
 }
-static void pause_menu(int selected,const std::string& title,const std::string& pace){
+static void pause_menu(int selected,const std::string& title,const std::string& pace,const std::string& status={}){
  gfx::panel(0,0,1280,720,0,0x090619b0);
- gfx::panel(228,135,824,450,28,0x231b44fb,true);
- gfx::text(267,166,35,white,"Game paused");
- gfx::text(269,222,21,lilac,title,735);
- gfx::text(269,253,17,muted,pace,735);
- gfx::text(269,277,16,aqua,std::string(cpu_status())+"   /   "+(activeAlt?(presentation.alt2x?"ParaLLEl-N64 2×":"ParaLLEl-N64 1×"):mode_label()),735);
- const char* rows[]={"Resume game","Return to library"};
- for(int i=0;i<2;++i){
-   const int y=305+63*i;
+ gfx::panel(228,113,824,492,28,0x231b44fb,true);
+ gfx::text(267,143,35,white,"Game paused");
+ gfx::text(269,196,21,lilac,title,735);
+ gfx::text(269,229,17,muted,pace,735);
+ gfx::text(269,253,16,aqua,std::string(cpu_status())+"   /   "+(activeAlt?(presentation.alt2x?"ParaLLEl-N64 2×":"ParaLLEl-N64 1×"):mode_label()),735);
+ const char* rows[]={"Resume game","Save / Load State","Return to library"};
+ for(int i=0;i<3;++i){
+   const int y=284+62*i;
    gfx::panel(268,y,744,49,12,i==selected?0x4a347cf8:0x2d244adf,i==selected);
    if(i==selected)gfx::panel(280,y+11,3,27,1,aqua);
-   gfx::text(297,y+9,22,white,rows[i]);
+   gfx::text(297,y+9,22,i==1&&(patchSession||stateFault)?muted:white,rows[i]);
+   if(i==1&&patchSession)gfx::text(578,y+12,16,muted,"Unavailable while a cheat or patch is active.",402);
+   if(stateFault&&i!=2)gfx::text(578,y+12,16,muted,"Return to the library to protect your progress.",402);
  }
- gfx::panel(268,487,744,1,1,0x8c79b095);
- binding(269,509,166,"A","Select",true);
- binding(450,509,205,"D-pad","Navigate",false,58);
- binding(850,509,162,"B","Resume");
+ gfx::text(271,467,16,lilac,status,731);
+ gfx::panel(268,494,744,1,1,0x8c79b095);
+ binding(269,507,166,"A","Select",true);
+ binding(450,507,205,"D-pad","Navigate",false,58);
+ binding(850,507,162,"B","Resume");
+}
+static void state_menu(const std::string& title,const StateSlots& slots,int selected,const std::string& msg){
+ gfx::panel(0,0,1280,720,0,0x090619b5);
+ gfx::panel(195,83,890,554,26,0x231b44fb,true);
+ gfx::text(231,111,34,white,"Save / Load State");
+ gfx::text(233,163,17,lilac,title,821);
+ const char* names[]={"Empty","Saved","Recovery copy","Invalid"};
+ for(int i=0;i<states::slots;++i){
+   const int x=231+(i/5)*421,y=207+(i%5)*61;
+   const bool active=i==selected;
+   const bool valid=slots[i]==states::Slot::Saved||slots[i]==states::Slot::Recovery;
+   gfx::panel(x,y,397,50,12,active?0x4c3680f8:0x30274cdf,active);
+   if(active)gfx::panel(x+5,y+12,3,26,1,aqua);
+   gfx::text(x+21,y+9,22,white,"Slot "+std::to_string(i+1),167);
+   gfx::text(x+190,y+13,17,valid?aqua:muted,names[static_cast<unsigned>(slots[i])],190);
+ }
+ gfx::text(232,520,17,lilac,msg.empty()?"Ten slots per game and core. Cartridge saves are kept separately.":msg,805);
+ gfx::panel(231,552,818,1,1,0x8c79b095);
+ binding(231,577,195,"X","Save",true);
+ binding(455,577,188,"Y","Load");
+ binding(895,577,148,"B","Back");
 }
 #ifdef __SWITCH__
 static bool edit_keyboard(int i,std::string& value){
@@ -604,6 +687,7 @@ static void init_dirs(){
  controlsPath=std::string(dataDir)+"/controls.mode";controlMap=ns64::readControls(controlsPath);
  presentationPath=std::string(dataDir)+"/presentation.mode";presentation=ns64::readPresentation(presentationPath);gfx::motion(presentation.motion);
  smbPath=std::string(dataDir)+"/smb.conf";displayPath=std::string(dataDir)+"/display.mode";cpuPath=std::string(dataDir)+"/cpu.mode";
+ statesRoot=std::string(dataDir)+"/states";
  mkdir(dataDir,0777);mkdir((std::string(dataDir)+"/patches").c_str(),0777);mkdir(savDir.c_str(),0777);mkdir(labSaveDir.c_str(),0777);mkdir(labSystemDir.c_str(),0777);mkdir(sysDir.c_str(),0777);
  displayMode=ns64::readDisplay(displayPath);autoJit=ns64::readAutoJit(cpuPath);selectedAlt=ns64::readAltCore(enginePath);
 }
@@ -695,7 +779,11 @@ int main(){
  int cheatAt=0,armedCheat=-1;
  const auto nas=[&]{return tab==3;};
  std::string msg="Choose a cartridge",pending,settingsMsg,query;
- bool showSettings=false,showNasActions=false,showMapping=false;int settingsPage=displayTab,setting=0,pauseRow=0;ns2smb::Config draft;
+ bool showSettings=false,showNasActions=false,showMapping=false;int settingsPage=displayTab,setting=0,pauseRow=0;
+ int stateSlot=0,confirmState=0;bool showStates=false;
+ std::string stateStatus,pauseStatus;
+ StateSlots slots{};
+ ns2smb::Config draft;
  auto repeatAt=steady_clock::now(),saveAt=repeatAt,launchAt=repeatAt,paceAt=repeatAt;
  auto pageAt=repeatAt;ns2ui::ExitConfirm exitConfirm;
  const auto filter=[&](){
@@ -749,7 +837,7 @@ int main(){
  };
  const auto start_game=[&](std::vector<uint8_t>& rom,const ns64::CheatPatch* active){
    if(!boot(rom,pending,active))return false;
-   remember_recent();fpsFrom=0;videoFps=-1;
+   remember_recent();fpsFrom=0;videoFps=-1;stateSlot=0;showStates=false;confirmState=0;
    launchAt=paceAt=steady_clock::now();measured=0;lastPresented=0;oldHint=false;oldPaused=false;pace="Measuring emulation pace...";
    pacer.reset(launchAt,av.timing.fps);saveAt=launchAt+seconds(20);
    return true;
@@ -776,16 +864,61 @@ int main(){
    if(inCore){
      constexpr auto menu=HidNpadButton_StickL|HidNpadButton_StickR;
      const bool menuPress=sidePause||((held&menu)==menu&&(down&menu))||(down&HidNpadButton_Minus);
-     if(!paused&&menuPress){paused=true;pauseRow=0;audio_off();save();}
-     else if(paused){
-       if(down&(HidNpadButton_AnyUp|HidNpadButton_AnyDown))pauseRow=1-pauseRow;
-       if((down&HidNpadButton_X)||((down&HidNpadButton_A)&&pauseRow==1)){
-         close_game();msg="Returned to library";continue;
+     bool resume=false;
+     if(!paused&&menuPress){
+       paused=true;pauseRow=0;showStates=false;confirmState=0;pauseStatus.clear();audio_off();save();
+     }else if(paused&&showStates){
+       if(down==HidNpadButton_B||menuPress){
+         if(confirmState){confirmState=0;stateStatus="Cancelled. Nothing changed.";}
+         else{showStates=false;pauseRow=1;}
+       }else{
+         const auto before=stateSlot;
+         if(down&HidNpadButton_AnyUp)stateSlot=(stateSlot%5+4)%5+stateSlot/5*5;
+         if(down&HidNpadButton_AnyDown)stateSlot=(stateSlot%5+1)%5+stateSlot/5*5;
+         if(down&(HidNpadButton_AnyLeft|HidNpadButton_AnyRight))stateSlot=(stateSlot+5)%10;
+         if(before!=stateSlot){confirmState=0;stateStatus.clear();}
+         const auto st=slots[stateSlot];
+         if(down==HidNpadButton_X){
+           if(st!=states::Slot::Empty&&confirmState!=1){
+             confirmState=1;stateStatus="Press X again to overwrite this slot, or B to cancel.";
+           }else{
+             confirmState=0;
+             stateStatus=save_state(stateSlot)?"State saved to slot "+std::to_string(stateSlot+1)+".":"Could not save this slot. Check the SD card.";
+             slots=state_slots();
+           }
+         }else if(down==HidNpadButton_Y){
+           if(st!=states::Slot::Saved&&st!=states::Slot::Recovery){
+             confirmState=0;stateStatus=st==states::Slot::Empty?"This slot is empty.":"This slot is invalid and won’t be loaded.";
+           }else if(confirmState!=2){
+             confirmState=2;stateStatus="Press Y again to restore this slot, or B to cancel.";
+           }else{
+             confirmState=0;
+             switch(load_state(stateSlot)){
+              case LoadState::Loaded:
+               stateStatus="Loaded slot "+std::to_string(stateSlot+1)+". Cartridge saves preserved.";break;
+              case LoadState::Invalid:stateStatus="State is corrupt or incompatible. Game unchanged.";slots[stateSlot]=states::Slot::Invalid;break;
+              case LoadState::Rejected:stateStatus="The core rejected this state. Game not changed.";break;
+              case LoadState::Halt:
+               showStates=false;pauseRow=2;pauseStatus="Load failed. Return to the library; cartridge saves were not written.";break;
+             }
+           }
+         }
        }
-       if(menuPress||(down&(HidNpadButton_B|HidNpadButton_A))){
-         paused=false;audio_on();pacer.reset(now,av.timing.fps);paceAt=now;measured=0;fpsFrom=coreFrames;videoFps=-1;
-         buttons={}; // Do not leak the Resume menu input into the first core step.
+     }else if(paused){
+       if(!stateFault){
+         if(down&HidNpadButton_AnyUp)pauseRow=(pauseRow+2)%3;
+         if(down&HidNpadButton_AnyDown)pauseRow=(pauseRow+1)%3;
        }
+       if(down==HidNpadButton_A&&pauseRow==2){close_game();msg="Returned to library";continue;}
+       if(!stateFault&&down==HidNpadButton_A&&pauseRow==1){
+         if(!state_size())pauseStatus=patchSession?"Save states are off for this cheat or patch session.":"The game is not ready to save yet.";
+         else{showStates=true;slots=state_slots();confirmState=0;stateStatus.clear();}
+       }
+       resume=!stateFault&&(menuPress||down==HidNpadButton_B||(down==HidNpadButton_A&&pauseRow==0));
+     }
+     if(resume){
+       paused=false;audio_on();pacer.reset(now,av.timing.fps);paceAt=now;measured=0;fpsFrom=coreFrames;videoFps=-1;
+       buttons={};axes={};
      }
      if(!paused){
        if(!pacer.due(now)){svcSleepThread(500000);continue;}
@@ -811,7 +944,8 @@ int main(){
      // overlay and the start hint still update immediately.
      if(paused||oldPaused!=paused||oldHint!=showHint||lastPresented!=coreFrames){
        gfx::begin(false);gfx::draw_game();
-       if(paused)pause_menu(pauseRow,current,pace);
+       if(paused&&showStates)state_menu(current,slots,stateSlot,stateStatus);
+       else if(paused)pause_menu(pauseRow,current,pace,pauseStatus);
        else{
          if(showHint)launch_hint(showHint,jc::sideways(side[0]));
          if(showFps&&videoFps>=0){gfx::panel(1104,23,147,35,10,0x231b44ed);centered(1104,29,147,16,white,std::to_string(videoFps)+" video FPS");}
@@ -903,23 +1037,26 @@ int main(){
          settingsPage=(settingsPage+((down&HidNpadButton_R)?1:3))%4;
          setting=settingsPage==nasTab?1:0;settingsMsg.clear();
        }else if(settingsPage==displayTab){
-         const int n=selectedAlt?6:5;
-         if(down&HidNpadButton_AnyUp)setting=(setting+n-1)%n;
-         if(down&HidNpadButton_AnyDown)setting=(setting+1)%n;
+         const auto move=[&](int direction){
+           setting=(setting+6+direction)%6;
+           if(!selectedAlt&&setting==FullscreenChoice)setting=(setting+6+direction)%6;
+         };
+         if(down&HidNpadButton_AnyUp)move(-1);
+         if(down&HidNpadButton_AnyDown)move(1);
          if(down&(HidNpadButton_A|HidNpadButton_AnyLeft|HidNpadButton_AnyRight)){
            bool ok=false;
-           if(setting==0&&!selectedAlt)ok=change_mode((down&HidNpadButton_AnyLeft)?-1:1);
-           else if(setting==1){if((ok=ns64::writeAutoJit(cpuPath,!autoJit)))autoJit=!autoJit;}
-           else if(setting==2){if((ok=ns64::writeAltCore(enginePath,!selectedAlt)))selectedAlt=!selectedAlt;}
-           else if(setting==3){if((ok=ns64::writeOptions(optionsPath,!showFps,soundOn)))showFps=!showFps;}
+           if(setting==ResolutionChoice&&!selectedAlt)ok=change_mode((down&HidNpadButton_AnyLeft)?-1:1);
+           else if(setting==CpuChoice){if((ok=ns64::writeAutoJit(cpuPath,!autoJit)))autoJit=!autoJit;}
+           else if(setting==CoreChoice){if((ok=ns64::writeAltCore(enginePath,!selectedAlt)))selectedAlt=!selectedAlt;}
+           else if(setting==FpsChoice){if((ok=ns64::writeOptions(optionsPath,!showFps,soundOn)))showFps=!showFps;}
            else {
              auto next=presentation;
-             if(setting==0)next.alt2x=!next.alt2x;
-             else if(selectedAlt&&setting==4)next.altFull=!next.altFull;
+             if(setting==ResolutionChoice)next.alt2x=!next.alt2x;
+             else if(setting==FullscreenChoice)next.altFull=!next.altFull;
              else next.motion=!next.motion;
              if((ok=ns64::writePresentation(presentationPath,next))){presentation=next;gfx::motion(presentation.motion);}
            }
-           settingsMsg=ok?"Preference saved.":"Could not save this setting.";
+           settingsMsg=ok?(setting<=FullscreenChoice?"Saved. Applies the next time you launch a game.":"Preference saved."):"Could not save this setting.";
          }
        }else if(settingsPage==audioTab){
          if(down&HidNpadButton_A){
@@ -1021,7 +1158,7 @@ int main(){
 int main(int argc,char** argv){
  init_dirs();
  const std::string view=argc==3?argv[1]:"";
- const bool hi=view=="--settings"||view=="--display"||view=="--pause"||view=="--nas-options"||view=="--grid"||view=="--preview"||view=="--audio"||view=="--controllers"||view=="--exit"||view=="--mapping"||view=="--cheats"||view=="--wave-a"||view=="--wave-b"||view=="--still-a"||view=="--still-b"||view=="--launch-hint";
+ const bool hi=view=="--settings"||view=="--display"||view=="--pause"||view=="--nas-options"||view=="--grid"||view=="--preview"||view=="--audio"||view=="--controllers"||view=="--exit"||view=="--mapping"||view=="--cheats"||view=="--wave-a"||view=="--wave-b"||view=="--still-a"||view=="--still-b"||view=="--launch-hint"||view=="--states";
  if(!gfx::init("assets/fonts/OpenSans-Regular.ttf",hi?1920:1280,hi?1080:720))return 1;
  if(hi){
    if(view.find("--wave-")==0||view.find("--still-")==0){
@@ -1036,9 +1173,10 @@ int main(int argc,char** argv){
    else if(view=="--mapping")settings(sample,controlsTab,0,"",true);
    else if(view=="--preview"||view.find("--wave-")==0||view.find("--still-")==0)library({"Mario Kart 64.z64","Sample cartridge 02.v64","Homebrew test.n64"},0,0,0,"Nintendo 64 library / Cartridge saves stay on SD",nullptr);
    else if(view=="--nas-options"){library({"Sample cartridge.z64"},3,0,0,"Nintendo 64 library / Cartridge saves stay on SD",nullptr);game_actions("Sample cartridge.z64",true,true,true);}
+   else if(view=="--states"){StateSlots example{};example[1]=states::Slot::Saved;example[2]=states::Slot::Recovery;state_menu("Mario Kart 64 (USA)",example,1,"");}
    else if(view=="--launch-hint")launch_hint(255);
    else if(view=="--pause")pause_menu(0,"Sample cartridge","Emulation pace: 100%  /  59.94 of 59.94 Hz");
-   else settings(sample,view=="--settings"?nasTab:view=="--audio"?audioTab:view=="--controllers"?controlsTab:displayTab,view=="--settings"?5:view=="--display"?2:0,"");
+   else settings(sample,view=="--settings"?nasTab:view=="--audio"?audioTab:view=="--controllers"?controlsTab:displayTab,view=="--settings"?5:0,"");
    const bool ok=gfx::capture(argv[2]);gfx::end();return ok?0:2;
  }
  const bool testFull=argc==4&&std::string(argv[3])=="--full";
@@ -1050,8 +1188,9 @@ int main(int argc,char** argv){
  }
  const bool testAlt=argc==4&&std::string(argv[3])=="--alt";
  const bool testPatch=argc==4&&std::string(argv[3])=="--patch";
+ const bool testStates=argc==4&&std::string(argv[3])=="--states-test";
  const bool testAltDisplay=argc==4&&std::string_view(argv[3]).substr(0,14)=="--alt-display-";
- if(argc!=3&&!testFull&&!testPerf&&!testAlt&&!testPatch&&!testAltDisplay)return 2;
+ if(argc!=3&&!testFull&&!testPerf&&!testAlt&&!testPatch&&!testAltDisplay&&!testStates)return 2;
  if(testAltDisplay){
    const auto option=std::string_view(argv[3]).substr(14);
    if(option!="1fit"&&option!="2fit"&&option!="1full"&&option!="2full")return 2;
@@ -1060,8 +1199,8 @@ int main(int argc,char** argv){
  }
  Queue q;if(!local_read(argv[1],q))return 3;
  ns64::CheatPatch samplePatch{ns64::game_id(q.rom.data(),q.rom.size()),"81200000 1234"};
- for(unsigned cycle=0;cycle<(testPatch?4u:3u);cycle++){
-   selectedAlt=testAltDisplay||(testPatch?cycle<2:testAlt&&(cycle!=1));
+ for(unsigned cycle=0;cycle<((testPatch||testStates)?4u:3u);cycle++){
+   selectedAlt=testStates?(cycle%2==0):testAltDisplay||(testPatch?cycle<2:testAlt&&(cycle!=1));
    const bool activePatch=testPatch&&cycle%2==0;
    secondController=testPatch&&cycle%2==0;
    if(activePatch){
@@ -1076,6 +1215,39 @@ int main(int argc,char** argv){
    for(int i=0;i<180;i++){glBindFramebuffer(GL_FRAMEBUFFER,gfx::target());engine->retro_run();audio_push();}
    gfx::begin(false);gfx::draw_game();
    if(cycle==2&&!gfx::capture(argv[2]))return 4;
+   if(testStates){
+     auto* rdram=static_cast<uint8_t*>(engine->retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM));
+     const auto memSize=engine->retro_get_memory_size(RETRO_MEMORY_SYSTEM_RAM);
+     auto* cart=static_cast<uint8_t*>(engine->retro_get_memory_data(RETRO_MEMORY_SAVE_RAM));
+     const auto cartSize=engine->retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
+     if(!rdram||memSize<=0x200008||!cart||!cartSize)return 10;
+     if(cycle>=2){
+       rdram[0x200001]=0xab;cart[0]=0x66;
+       if(load_state(0)!=LoadState::Loaded||rdram[0x200001]!=0x93||cart[0]!=0x66)return 19;
+       fprintf(stderr,"%s: saved slot reopened after complete core shutdown and restart.\n",activeAlt?"ParaLLEl-N64":"Mupen64Plus-Next");
+       close_game();continue;
+     }
+     rdram[0x200001]=0x4c;cart[0]=0x12;
+     if(!save_state(0))return 11;
+     rdram[0x200001]=0x93;cart[0]=0x39;
+     if(!save_state(9))return 12;
+     rdram[0x200001]=0xef;cart[0]=0x7d;
+     if(load_state(0)!=LoadState::Loaded||rdram[0x200001]!=0x4c||cart[0]!=0x7d)return 13;
+     if(load_state(9)!=LoadState::Loaded||rdram[0x200001]!=0x93||cart[0]!=0x7d)return 14;
+     glBindFramebuffer(GL_FRAMEBUFFER,gfx::target());engine->retro_run();
+     if(!save_state(0))return 15;
+     const auto statuses=state_slots();
+     if(statuses[0]!=states::Slot::Saved||statuses[9]!=states::Slot::Saved||statuses[1]!=states::Slot::Empty)return 16;
+     const auto path=states::pathFor(statesRoot,state_id(),9);
+     FILE* corrupt=fopen(path.c_str(),"r+b");
+     if(!corrupt)return 17;
+     const int old=fseek(corrupt,40+100,SEEK_SET)==0?fgetc(corrupt):EOF;
+     const bool changed=old!=EOF&&fseek(corrupt,40+100,SEEK_SET)==0&&fputc(old^0x80,corrupt)!=EOF;
+     fclose(corrupt);
+     if(!changed||load_state(9)!=LoadState::Invalid||cart[0]!=0x7d)return 18;
+     if(cycle==1&&!gfx::capture(argv[2]))return 4;
+     fprintf(stderr,"%s: slots 1 and 10 restored RDRAM, preserved cartridge RAM, and rejected corruption.\n",activeAlt?"ParaLLEl-N64":"Mupen64Plus-Next");
+   }
    if(testPatch){
      const auto* memory=static_cast<const uint8_t*>(engine->retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM));
      uint16_t value=0;
