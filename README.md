@@ -1,0 +1,45 @@
+# NS2xN64 Enhanced
+
+A Nintendo 64 frontend for **Nintendo Switch 2**, with the SwitchNest Liquid Glass library and a pinned Mupen64Plus-Next core. This is the first **v0.1.0-Test** build, not a stable release.
+
+## Install
+
+1. Extract the install ZIP to the SD card. The app goes in `switch/NS2xN64/NS2xN64.nro`.
+2. Put legally obtained uncompressed `.z64`, `.v64`, or `.n64` cartridges in `roms/n64/`.
+3. Launch through your compatible Switch 2 homebrew environment. **A** starts a title. The original, redistributable diagnostic cartridge in the kit can be used without a commercial game.
+
+## NAS
+
+Copy `smb.conf.example` to `switch/NS2xN64/smb.conf` and fill it in. Use a dedicated read-only NAS account and a trusted local network. Credentials live on your SD card; do not share the filled file.
+
+- Press **R** to open NAS and refresh automatically. Press **X** to retry, or **L** for the SD library.
+- SMB2/3 is authenticated and signed; guest access and SMB1 are not supported. Use an IPv4 address, not a hostname.
+- A cartridge is copied to RAM before starting, not to the SD card. The NAS is not accessed during play. Cartridge saves are written to SD and share a save identity across sources and byte orders.
+
+## Controls
+
+| Switch 2 | N64 or frontend |
+|---|---|
+| A / B | N64 A / B |
+| + | N64 Start |
+| Left stick / D-pad | N64 stick / D-pad |
+| Right stick | C buttons |
+| L / R | N64 L / R |
+| ZL or ZR | N64 Z |
+| L3 + R3 | Pause / resume |
+| X while paused | Save cartridge data and return to the library |
+
+## Test status
+
+Native Ounce SDK build passed. On Linux, the real core rendered **180 video frames and emitted 131,088 stereo audio frames per run**, across three consecutive open/close cycles using the original diagnostic ROM. ROM byte order, bounded audio buffering, and authenticated signed SMB2 listing/read passed computer tests. Try first with the diagnostic cartridge on SD and NAS, then play an owned game for a few minutes. The test cartridge shows color bars and emits a tone; use low volume.
+
+The cached interpreter does not use a dynamic recompiler. Real-game performance, compatibility, controls, display timing and audible playback are **not yet verified on a Switch 2**. This build does not claim full speed or glitch-free audio across the library. One controller, cartridge saves, no save states, no commercial ROMs, and no BIOS downloads.
+
+## Build and credits
+
+Run `bash tools/build.sh` with devkitA64, the Ounce Switch 2 SDK, and their Switch/Switch 2 portlibs installed. `DEVKITPRO` defaults to `/opt/devkitpro`. The output is `dist/NS2xN64.nro`. Run `bash tools/test.sh` for ROM/SMB parser and audio unit tests. See [DEVELOPMENT.md](DEVELOPMENT.md) for diagnostic/SMB testing.
+
+- [Mupen64Plus-Next](https://github.com/libretro/mupen64plus-libretro-nx), including GLideN64, for emulation and rendering.
+- [libsmb2](https://github.com/sahlberg/libsmb2) for signed network reads.
+- Open Sans is an unmodified font asset with its own license under `assets/fonts/`.
+- NS2xN64 frontend is GPL-2.0-or-later; bundled components retain their original licenses. Not affiliated with Nintendo.
