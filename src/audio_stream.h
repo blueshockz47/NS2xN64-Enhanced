@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace ns2ui {
+inline constexpr std::size_t audioBlock=512, audioPrime=5, audioBuffers=6;
+class AudioStream {
+ static constexpr std::size_t capacity=4096, mask=capacity-1;
+ std::array<int16_t,capacity*2> pcm{};
+ std::size_t head=0,count=0;
+ uint32_t src=44100,dst=48000,phase=0;
+ int16_t prevL=0,prevR=0;
+ bool previous=false;
+ uint64_t dropped=0;
+ void put(int16_t l,int16_t r) {
+   if(count==capacity){++dropped;return;}
+   const auto at=((head+count)&mask)*2;
+   pcm[at]=l;pcm[at+1]=r;++count;
+ }
+ static int16_t lerp(int16_t a,int16_t b,uint32_t n,uint32_t d) {
+   return static_cast<int16_t>(static_cast<int>(a)+(static_cast<int64_t>(b-a)*n)/d);
+ }
+public:
+ bool start(uint32_t source,uint32_t output) {
+   head=count=0;dropped=0;phase=0;previous=false;
+   if(source<8000||source>192000||output<8000||output>192000){src=dst=0;return false;}
+   src=source;dst=output;return true;
+ }
+ void add(const int16_t* stereo,std::size_t frames) {
+   if(!stereo||!frames||!src||!dst)return;
+   if(src==dst){
+     for(std::size_t i=0;i<frames;++i)put(stereo[2*i],stereo[2*i+1]);
+     return;
+   }
+   for(std::size_t i=0;i<frames;++i) {
+     const auto l=stereo[2*i],r=stereo[2*i+1];
+     if(previous){
+       // The next sample from the core closes the previous interval, even
+       // when it is delivered in a separate retro_run() audio callback.
+       while(phase<dst){
+         put(lerp(prevL,l,phase,dst),lerp(prevR,r,phase,dst));
+         phase+=src;
+       }
+       phase-=dst;
+     }
+     prevL=l;prevR=r;previous=true;
+   }
+ }
+ std::size_t pending() const {return count;}
+ uint64_t overflow() const {return dropped;}
+ void peek(int16_t* out,std::size_t frames) const {
+   frames=std::min(frames,count);
+   const auto first=std::min(frames,capacity-head);
+   std::copy_n(pcm.data()+head*2,first*2,out);
+   std::copy_n(pcm.data(),(frames-first)*2,out+first*2);
+ }
+ void consume(std::size_t frames) {
+   frames=std::min(frames,count);
+   head=(head+frames)&mask;count-=frames;
+ }
+};
+}

@@ -1,0 +1,6 @@
+/build/
+/dist/
+/vendor/
+/test-data/
+*.log
+/smb.conf

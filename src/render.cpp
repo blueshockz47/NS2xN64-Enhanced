@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "render.h"
+#include <EGL/egl.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include <algorithm>
+#include <array>
+#include <vector>
+#include <map>
+#include <cstdio>
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
+namespace gfx {
+static EGLDisplay d=EGL_NO_DISPLAY;
+static EGLSurface surface=EGL_NO_SURFACE;
+static EGLContext ctx=EGL_NO_CONTEXT;
+static GLuint prog=0,vao=0,color=0,fbo=0,depth=0,fontTex=0;
+static FT_Library ft=nullptr;static FT_Face face=nullptr;
+static GLint locRect,locUv,locTint,locRad,locMode;
+static int fbw=1280,fbh=720;static unsigned gw=0,gh=0;static bool invert=false;
+struct Glyph {int x,y,w,h,top,left,advance;};
+static std::map<unsigned,Glyph> glyphs;
+static int gx=1,gy=1,row=0;
+static constexpr int ATLAS=1024, GAME=640;
+static GLuint shader(GLenum type,const char* code){
+ GLuint s=glCreateShader(type);glShaderSource(s,1,&code,nullptr);glCompileShader(s);
+ GLint ok=0;glGetShaderiv(s,GL_COMPILE_STATUS,&ok);
+ if(!ok){char log[512];glGetShaderInfoLog(s,sizeof log,nullptr,log);fprintf(stderr,"%s\n",log);glDeleteShader(s);return 0;}
+ return s;
+}
+static void tex(GLuint id,GLenum filter){
+ glBindTexture(GL_TEXTURE_2D,id);
+ glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,filter);
+ glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,filter);
+ glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+ glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+}
+bool init(const char* file){
+ const EGLint attr[]={EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_RENDERABLE_TYPE,EGL_OPENGL_ES3_BIT,
+#ifndef __SWITCH__
+ EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,
+#endif
+ EGL_NONE};
+ const EGLint ca[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};
+ EGLConfig cfg;EGLint n=0;
+ d=eglGetDisplay(EGL_DEFAULT_DISPLAY);
+ if(d==EGL_NO_DISPLAY||!eglInitialize(d,nullptr,nullptr)||!eglBindAPI(EGL_OPENGL_ES_API)||!eglChooseConfig(d,attr,&cfg,1,&n)||!n)return false;
+#ifdef __SWITCH__
+ surface=eglCreateWindowSurface(d,cfg,nwindowGetDefault(),nullptr);
+#else
+ const EGLint ps[]={EGL_WIDTH,1280,EGL_HEIGHT,720,EGL_NONE};surface=eglCreatePbufferSurface(d,cfg,ps);
+#endif
+ ctx=eglCreateContext(d,cfg,EGL_NO_CONTEXT,ca);
+ if(surface==EGL_NO_SURFACE||ctx==EGL_NO_CONTEXT||!eglMakeCurrent(d,surface,surface,ctx))return false;
+ eglSwapInterval(d,0);
+ const char* vs=R"(#version 300 es
+ uniform vec4 rect, uvrect;
+ out vec2 uv;out vec2 local;
+ void main(){vec2 v=vec2(float(gl_VertexID&1),float((gl_VertexID>>1)&1));
+ vec2 p=rect.xy+v*rect.zw;
+ gl_Position=vec4(p.x/640.-1.,1.-p.y/360.,0.,1.);uv=uvrect.xy+v*uvrect.zw;local=v;})";
+ const char* fs=R"(#version 300 es
+ precision highp float;in vec2 uv;in vec2 local;out vec4 outColor;
+ uniform sampler2D tex0;uniform vec4 rect, tint;
+ uniform float rad;uniform int mode;
+ void main(){
+ if(mode==1){outColor=vec4(tint.rgb,tint.a*texture(tex0,uv).r);return;}
+ if(mode==2){outColor=vec4(texture(tex0,uv).rgb,1.);return;}
+ if(mode==3){float glow=exp(-3.3*length((local-vec2(.8,.14))*vec2(1.05,1.6)));
+ outColor=vec4(vec3(.026,.023,.072)+vec3(.21,.105,.36)*glow,1.);return;}
+ vec2 halfSize=rect.zw*.5;vec2 q=abs((local-.5)*rect.zw)-(halfSize-vec2(rad));
+ float dist=length(max(q,0.))+min(max(q.x,q.y),0.)-rad;
+ float edge=1.-smoothstep(-2.,-.3,dist);
+ outColor=vec4(tint.rgb+vec3(.10,.09,.16)*(1.-local.y)+vec3(.22,.19,.33)*edge,tint.a*(1.-smoothstep(-.5,.65,dist)));})";
+ GLuint v=shader(GL_VERTEX_SHADER,vs),f=shader(GL_FRAGMENT_SHADER,fs);
+ if(!v||!f)return false;prog=glCreateProgram();glAttachShader(prog,v);glAttachShader(prog,f);glLinkProgram(prog);
+ glDeleteShader(v);glDeleteShader(f);GLint ok=0;glGetProgramiv(prog,GL_LINK_STATUS,&ok);if(!ok)return false;
+ locRect=glGetUniformLocation(prog,"rect");locUv=glGetUniformLocation(prog,"uvrect");
+ locTint=glGetUniformLocation(prog,"tint");locRad=glGetUniformLocation(prog,"rad");locMode=glGetUniformLocation(prog,"mode");
+ glGenVertexArrays(1,&vao);glGenTextures(1,&fontTex);tex(fontTex,GL_LINEAR);
+ const std::vector<uint8_t> blank(ATLAS*ATLAS);
+ glTexImage2D(GL_TEXTURE_2D,0,GL_R8,ATLAS,ATLAS,0,GL_RED,GL_UNSIGNED_BYTE,blank.data());
+ glGenTextures(1,&color);tex(color,GL_LINEAR);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,GAME,GAME,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+ glGenRenderbuffers(1,&depth);glBindRenderbuffer(GL_RENDERBUFFER,depth);glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH24_STENCIL8,GAME,GAME);
+ glGenFramebuffers(1,&fbo);glBindFramebuffer(GL_FRAMEBUFFER,fbo);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,color,0);
+ glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_STENCIL_ATTACHMENT,GL_RENDERBUFFER,depth);
+ if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)return false;glBindFramebuffer(GL_FRAMEBUFFER,0);
+ return FT_Init_FreeType(&ft)==0&&FT_New_Face(ft,file,0,&face)==0;
+}
+static void rect(float x,float y,float w,float h,float r,unsigned c,int mode,GLuint texture=0,float u=0,float v=0,float du=1,float dv=1){
+ glUniform4f(locRect,x,y,w,h);glUniform4f(locUv,u,v,du,dv);
+ glUniform4f(locTint,(c>>24)/255.f,((c>>16)&255)/255.f,((c>>8)&255)/255.f,(c&255)/255.f);
+ glUniform1f(locRad,r);glUniform1i(locMode,mode);
+ if(texture)glBindTexture(GL_TEXTURE_2D,texture);
+ glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+}
+void begin(bool backdrop){
+ eglQuerySurface(d,surface,EGL_WIDTH,&fbw);eglQuerySurface(d,surface,EGL_HEIGHT,&fbh);
+ glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,fbw,fbh);
+ glDisable(GL_SCISSOR_TEST);glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glDisable(GL_STENCIL_TEST);
+ glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+ glActiveTexture(GL_TEXTURE0);glBindSampler(0,0);glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
+ glPixelStorei(GL_UNPACK_ALIGNMENT,1);glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
+ glEnable(GL_BLEND);glBlendEquation(GL_FUNC_ADD);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+ glUseProgram(prog);glBindVertexArray(vao);if(backdrop)rect(0,0,1280,720,0,0,3);
+}
+void present(){eglSwapBuffers(d,surface);}
+void panel(float x,float y,float w,float h,float r,unsigned c,bool active){
+ if(active)rect(x-2,y-2,w+4,h+4,r+2,0x8963e9f8,0);
+ rect(x,y,w,h,r,c,0);
+}
+static Glyph glyph(unsigned cp,int size){
+ const unsigned key=(static_cast<unsigned>(size)<<21)|cp;
+ auto i=glyphs.find(key);if(i!=glyphs.end())return i->second;
+ FT_Set_Pixel_Sizes(face,0,size);
+ if(FT_Load_Char(face,cp,FT_LOAD_RENDER))return {};
+ auto g=face->glyph;const int w=g->bitmap.width,h=g->bitmap.rows;
+ if(gx+w+1>=ATLAS){gx=1;gy+=row+1;row=0;}
+ if(gy+h+1>=ATLAS){gx=gy=1;row=0;glyphs.clear();}
+ if(w&&h){
+   std::vector<uint8_t> linear(size_t(w)*h);
+   for(int y=0;y<h;y++)std::copy_n(g->bitmap.buffer+y*g->bitmap.pitch,w,linear.data()+size_t(y)*w);
+   glBindTexture(GL_TEXTURE_2D,fontTex);glTexSubImage2D(GL_TEXTURE_2D,0,gx,gy,w,h,GL_RED,GL_UNSIGNED_BYTE,linear.data());
+ }
+ Glyph value{gx,gy,w,h,g->bitmap_top,g->bitmap_left,int(g->advance.x>>6)};
+ gx+=w+1;row=std::max(row,h);glyphs.emplace(key,value);return value;
+}
+void text(float x,float y,int size,unsigned c,const std::string& str,float max){
+ const float end=x+max;
+ // Decode UTF-8 but reject invalid continuation bytes and surrogate codepoints.
+ for(size_t i=0;i<str.size();){
+   unsigned cp=uint8_t(str[i++]);int n=0;unsigned low=0;
+   if(cp>=0xf0&&cp<=0xf4){cp&=7;n=3;low=0x10000;}
+   else if(cp>=0xe0&&cp<=0xef){cp&=15;n=2;low=0x800;}
+   else if(cp>=0xc2&&cp<=0xdf){cp&=31;n=1;low=0x80;}
+   else if(cp>127)cp='?';
+   while(n--){if(i>=str.size()||(uint8_t(str[i])&192)!=128){cp='?';break;}cp=(cp<<6)|(uint8_t(str[i++])&63);}
+   if(cp<low||cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff))cp='?';
+   const Glyph g=glyph(cp,size);if(x+std::max(g.advance,g.left+g.w)>end)break;
+   if(g.w&&g.h)rect(x+g.left,y+size-g.top,g.w,g.h,0,c,1,fontTex,float(g.x)/ATLAS,float(g.y)/ATLAS,float(g.w)/ATLAS,float(g.h)/ATLAS);
+   x+=g.advance;
+ }
+}
+GLuint target(){return fbo;}
+void game(unsigned w,unsigned h,bool flip){gw=std::min(w,unsigned(GAME));gh=std::min(h,unsigned(GAME));invert=flip;}
+void draw_game(){
+ glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);
+ if(!gw||!gh)return;
+ const float scale=std::min(1280.f/gw,720.f/gh),w=gw*scale,h=gh*scale;
+ rect((1280-w)/2,(720-h)/2,w,h,0,0xffffffff,2,color,0,invert?float(gh)/GAME:0,float(gw)/GAME,(invert?-float(gh):float(gh))/GAME);
+}
+void end(){
+ if(face)FT_Done_Face(face);if(ft)FT_Done_FreeType(ft);
+ if(d!=EGL_NO_DISPLAY){eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+ if(ctx!=EGL_NO_CONTEXT)eglDestroyContext(d,ctx);if(surface!=EGL_NO_SURFACE)eglDestroySurface(d,surface);eglTerminate(d);}
+}
+#ifdef NS64_HOST
+bool capture(const char* path){
+ std::vector<uint8_t> rgba(size_t(fbw)*fbh*4);
+ glReadPixels(0,0,fbw,fbh,GL_RGBA,GL_UNSIGNED_BYTE,rgba.data());
+ FILE* f=fopen(path,"wb");if(!f)return false;
+ fprintf(f,"P6\n%d %d\n255\n",fbw,fbh);
+ for(int y=fbh-1;y>=0;y--)for(int x=0;x<fbw;x++)fwrite(rgba.data()+(y*fbw+x)*4,1,3,f);
+ return fclose(f)==0;
+}
+#endif
+}

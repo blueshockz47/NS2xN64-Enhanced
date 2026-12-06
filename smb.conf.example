@@ -1,0 +1,6 @@
+# Rename your local copy to smb.conf. Never commit your own credentials.
+host=192.0.2.10
+share=Games
+folder=N64
+user=read-only-user
+password=replace-me

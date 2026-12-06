@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+set -euo pipefail
+cd "$(dirname "$0")/.."
+P=8623e490a8773fcb6c10f424cebbdb0ac44e88ea
+S=306b5ddd8d6048d9d77e1ae194b12abe617f156e
+export DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}"
+export PORTLIBS_PATH="$DEVKITPRO/portlibs"
+export PATH="$DEVKITPRO/devkitA64/bin:$DEVKITPRO/tools/bin:$PATH"
+JOBS="${JOBS:-8}"
+NX="$DEVKITPRO/libounce";P1="$PORTLIBS_PATH/switch";P2="$PORTLIBS_PATH/switch2"
+test -f "$NX/switch.specs"
+mkdir -p vendor build/romfs dist
+pin(){
+  local path="$1" url="$2" commit="$3"
+  test -d "$path/.git" || git init -q "$path"
+  git -C "$path" cat-file -e "$commit^{commit}" 2>/dev/null || git -C "$path" fetch --quiet --depth=1 "$url" "$commit"
+  git -C "$path" checkout --quiet --detach "$commit"
+  if [ "$path" = vendor/mupen64plus ] &&
+      git -C "$path" apply --reverse --check "$PWD/patches/0001-retire-cartridge-resources.patch" 2>/dev/null; then
+    git -C "$path" apply --reverse "$PWD/patches/0001-retire-cartridge-resources.patch"
+  fi
+  test -z "$(git -C "$path" status --porcelain --untracked-files=no)"
+}
+M=vendor/mupen64plus
+pin "$M" https://github.com/libretro/mupen64plus-libretro-nx.git "$P"
+git -C "$M" apply "$PWD/patches/0001-retire-cartridge-resources.patch"
+make -C "$M" -j"$JOBS" platform=libnx ARCH=aarch64 LIBNX="$NX" WITH_DYNAREC= CC="aarch64-none-elf-gcc -DNO_ASM" CXX="aarch64-none-elf-g++ -DNO_ASM" GLES3=1 HAVE_LTCG=0 CPUOPTS="-mcpu=cortex-a78c+crypto -mtp=soft"
+if test -n "${NS64_SMB_INSTALL:-}"; then
+  SMB="$NS64_SMB_INSTALL"
+else
+  pin vendor/libsmb2 https://github.com/sahlberg/libsmb2.git "$S"
+  SMB="$PWD/build/smb-install"
+  cmake -S vendor/libsmb2 -B build/smb -DCMAKE_TOOLCHAIN_FILE="$NX/cmake/Switch2.cmake" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$SMB" -DBUILD_SHARED_LIBS=OFF -DENABLE_GSSAPI=OFF -DENABLE_UTILS=OFF -DENABLE_LIBKRB5=OFF
+  cmake --build build/smb --parallel "$JOBS"
+  cmake --install build/smb
+fi
+cp assets/fonts/* build/romfs/
+aarch64-none-elf-g++ -std=gnu++17 -O2 -mcpu=cortex-a78c+crypto -mtp=soft -fPIE -ffunction-sections -fdata-sections -D__SWITCH__ -D__SWITCH2__ \
+ -I"$NX/include" -I"$P2/include" -I"$P1/include" -I"$P1/include/freetype2" -I"$M/libretro-common/include" -I"$SMB/include" \
+ -specs="$NX/switch.specs" -Wl,--gc-sections src/main.cpp src/render.cpp src/ns2_smb.cpp \
+ -L"$P2/lib" -L"$P1/lib" -L"$NX/lib" -L"$SMB/lib" -Wl,--start-group \
+ "$M/mupen64plus_next_libretro_libnx.a" -lsmb2 -lfreetype -lharfbuzz -lpng16 -lbz2 -lz -lEGL -lGLESv2 -lglapi -ldrm_nouveau -lnx -lm -Wl,--end-group \
+ -o build/NS2xN64.elf
+nacptool --create 'NS2xN64' 'SwitchNest' '0.1.0-Test' build/NS2xN64.nacp
+icon=()
+if test -s assets/icon.jpg;then icon=(--icon=assets/icon.jpg);fi
+elf2nro build/NS2xN64.elf dist/NS2xN64.nro --nacp=build/NS2xN64.nacp --romfsdir=build/romfs "${icon[@]}"
+(cd dist; sha256sum NS2xN64.nro > SHA256SUMS)

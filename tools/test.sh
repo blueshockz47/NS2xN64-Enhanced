@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc tests/audio_test.cpp -o "$tmp/audio"
+"$tmp/audio"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc -DNS2N64_PARSE_ONLY tests/rom_test.cpp src/ns2_smb.cpp -o "$tmp/rom"
+"$tmp/rom"

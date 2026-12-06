@@ -1,0 +1,18 @@
+"""Signed SMB 2 fixture. Run with impacket installed; binds loopback only."""
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from impacket import ntlm, smbserver
+with TemporaryDirectory(prefix="ns64-smb-test-") as tmp:
+    share = Path(tmp, "N64")
+    share.mkdir()
+    payload = Path(sys.argv[1]).read_bytes()
+    (share / "Diagnostic.Z64").write_bytes(payload)
+    (share / "Corrupt.n64").write_bytes(b"X" * 8192)
+    (share / "Tiny.v64").write_bytes(b"bad")
+    (share / "Folder.z64").mkdir()
+    server = smbserver.SimpleSMBServer(listenAddress="127.0.0.1", listenPort=1445)
+    server.setSMB2Support(True)
+    server.addShare("ROMS", tmp, readOnly="yes")
+    server.addCredential("fixture", 0, ntlm.compute_lmhash("only-for-test"), ntlm.compute_nthash("only-for-test"))
+    server.start()

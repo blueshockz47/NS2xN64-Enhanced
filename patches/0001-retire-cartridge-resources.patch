@@ -1,0 +1,28 @@
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -747,6 +747,16 @@
+     }
+ 
+     CoreShutdown();
++    /* The frontend can load another cartridge without exiting. Once the
++     * emulation/renderer has stopped, release its libco stack. */
++    if (game_thread)
++    {
++       co_delete(game_thread);
++       game_thread = NULL;
++    }
++    free(game_data);
++    game_data = NULL;
++    load_game_successful = false;
+     deinit_audio_libretro();
+ 
+     if (perf_cb.perf_log)
+@@ -1983,6 +1993,8 @@
+ #endif
+ 
+     game_data = malloc(game->size);
++    if (!game_data || !game_thread)
++        return false;
+     memcpy(game_data, game->data, game->size);
+     game_size = game->size;
+ 

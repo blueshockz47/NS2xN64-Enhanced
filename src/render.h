@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include <GLES3/gl3.h>
+#include <string>
+namespace gfx {
+bool init(const char* font); void end();
+void begin(bool backdrop=true); void present();
+void panel(float x,float y,float w,float h,float radius,unsigned color,bool selected=false);
+void text(float x,float y,int size,unsigned color,const std::string&,float maxWidth=1000);
+GLuint target(); void game(unsigned w,unsigned h,bool flip);
+void draw_game();
+#ifdef NS64_HOST
+bool capture(const char*);
+#endif
+}
