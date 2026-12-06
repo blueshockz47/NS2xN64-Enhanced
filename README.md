@@ -1,64 +1,45 @@
 # NS2xN64 Enhanced
 
-A Nintendo 64 frontend for **Nintendo Switch 2**, with the SwitchNest Liquid Glass library and a pinned Mupen64Plus-Next core. This is the **v0.1.4 JIT & Rendering Test** build, not a stable release.
+<p align="center">
+  <img src="assets/icon.jpg" width="160" alt="NS2xN64 app icon" />
+</p>
 
-## Install
+Nintendo 64 emulation for **Nintendo Switch 2**, with the SwitchNest Liquid Glass interface and a game library that works with SD cards and NAS shares.
 
-1. Extract the install ZIP to the SD card. The app goes in `switch/NS2xN64/NS2xN64.nro`.
-2. Put legally obtained uncompressed `.z64`, `.v64`, or `.n64` cartridges in `roms/n64/`.
-3. Launch through your compatible Switch 2 homebrew environment. **A** starts an SD title or opens the NAS action menu. To upgrade, replace only the NRO and keep your saves and settings. The original, redistributable diagnostic cartridge in the kit can be used without a commercial game.
+**Current test build: v0.1.8 Preview.** [Preview source and setup guide](https://github.com/blueshockz47/NS2xN64-Enhanced/tree/feature/core-lab). The features below are available on that branch. The default branch keeps the earlier single-core build; this preview is not a stable release.
 
-## NAS
+## Features
 
-Press **Y** in the library, then **R** for **NAS / SMB**. Enter the NAS IPv4 address, share, optional folder, username, password, and optional domain. Pick **Save NAS settings**. The system keyboard masks the password and the page never displays it. The app saves the details in `switch/NS2xN64/smb.conf` on your SD card; do not share that file. Use a dedicated read-only account on a trusted local network.
-
-- Press **R** to open NAS and refresh automatically. Press **X** to retry, or **L** for the SD library.
-- SMB2/3 is authenticated and signed; guest access and SMB1 are not supported. Use an IPv4 address, not a hostname.
-- Select a NAS title with **A**. Press **X · Launch game** to load it into RAM without keeping an SD copy, or **Y · Copy to SD** to save it to `roms/n64/` for offline play. **B** goes back or cancels an active transfer. Copy refuses to overwrite an existing title. Use **L** in the library to find the offline copy.
-- The NAS is not accessed during play. Cartridge saves remain on SD and share a save identity across sources and byte orders.
-
-## Controls
-
-| Switch 2 | N64 or frontend |
+| Area | What’s included in v0.1.8 |
 |---|---|
-| A / B | N64 A / B |
-| + | N64 Start |
-| Left stick / D-pad | N64 stick / D-pad |
-| Right stick | C buttons |
-| L / R | N64 L / R |
-| ZL or ZR | N64 Z |
-| Y in library | Open Settings (R3 also works) |
-| − in game | Open the game menu (L3 + R3 also works) |
-| D-pad / A in game menu | Navigate / select |
-| B in game menu | Resume |
+| **Emulation** | **ParaLLEl-N64 + Glide64** by default, with **Mupen64Plus-Next + GLideN64** selectable. Auto JIT falls back to the interpreter when unavailable; Safe interpreter is also selectable. |
+| **Video & audio** | ParaLLEl renders at **1× (320×240)** or **2× (640×480)** with a separate fullscreen toggle. Mupen offers Performance, Original and Full Screen 2× presets. Optional FPS counter, stereo audio and mute. |
+| **Library** | List and grid views, SD-only All Games, Favourites, Recent, and a dedicated NAS tab. Search with the touchscreen or **−**. Hold **L/R** to page quickly. Press **B** twice to exit. |
+| **Interface** | NS2xPCSX-style button placement, a controller badge that follows your input, and optional moving XMB-style waves. General Settings is grouped into Emulation, Game Display and Interface. |
+| **NAS / SMB** | Signed SMB2/3 with in-app setup and auto-refresh on entering the NAS tab. Launch into RAM without keeping an SD copy, or copy to SD without overwriting an existing file. |
+| **Controllers** | Local multiplayer in supported games with two sideways Joy-Con. Remap N64 A, B, Z, L, R and Start under **Settings → Controllers**. |
+| **Saves** | Regular cartridge saves and **10 save-state slots per game and core**. Loads and overwrites require confirmation; loading a state preserves current cartridge-save memory. |
+| **Offline cheats** | **6,256 supported entries across 528 ROM versions**, plus custom GameShark patch files. Cheats start off; an enabled cheat or patch pauses saving and disables save states for that session. |
 
-## Default playback profile
+## Getting started
 
-The Prism 64 KaiHEN tile is bundled. Games keep 4:3 and present at 640×480, with GLideN64 at 1× native internal resolution, HLE RSP, and Auto JIT with a cached-interpreter fallback. Framebuffer emulation and upstream per-game fixes remain enabled. Extra antialiasing and high-resolution texture packs are off. Press **Y → Game display** to choose:
-- **Original 4:3** (first-launch default): 640×480 game output, native scale.
-- **Performance**: 320×240 game output with the original 4:3 aspect ratio, for games that struggle at higher resolutions.
-- **Full Screen 2×**: 1280×960 game output at 2× native rendering. Stretches to fill the display without changing game logic.
+1. Place `NS2xN64.nro` in `switch/NS2xN64/` on the SD card. When updating, replace only the NRO and keep your saves and settings.
+2. Put your own uncompressed `.z64`, `.v64`, or `.n64` files in `roms/n64/`. No commercial games are included.
+3. Launch through your compatible Switch 2 homebrew environment. Press **A** on a game for launch options or **A → L** for offline cheats.
+4. In a game, click **L3 + R3** to open the pause menu. Select **Save / Load State**; **X** saves and **Y** loads. The same shortcut is shown briefly when a game starts.
 
-The display setting applies on the next launch. Under **Y → Display → CPU engine**, **Auto JIT** uses the ARM64 recompiler only after the arena and range publication are accepted by the installed kaiHEN loader. **Safe interpreter** disables JIT on the next game launch. Pause with **−** to see which engine is active. No firmware or loader changes are made by this build.
-
-The renderer now supplies the texture coordinates missing from some GLideN64 tiles, guards its shader uniform cache, and skips reading unfilled asynchronous color buffers on Switch 2. Mario Kart 64's detected cartridge header enables its upstream native-resolution 2D and texture-bounds fixes. It does not force a frame-rate patch or disable framebuffer effects. For a first hardware comparison, start at **Performance**, open the Mario Kart 64 main menu and character selection, then race for 30 seconds. Pause and note the CPU engine and emulation pace. Test the same scene with Safe interpreter only if you need to isolate JIT behavior.
-
- The game loop can run a second core step after a brief delay without adding a second on-screen draw. The pause menu reports **emulation pace**, not distinct game frames: a game that originally draws at 20 or 30 FPS can be at full speed. This build does not force any title to 60 FPS. Menu text uses device-pixel font rasterization and alignment. The defaults follow [Libretro's Mupen64Plus-Next documentation](https://docs.libretro.com/library/mupen64plus/) and were cross-checked against the pinned option implementation.
-
-Core audio is 44.1 kHz stereo. The app preserves the core's PAL/NTSC rate and resamples to the console's reported rate (normally 48 kHz). Six 512-frame blocks are primed before playback (64 ms at 48 kHz); eight output slots cap the queued audio. The larger buffer is intended to absorb brief stalls, not to increase game speed. Simulated buffering and diagnostic playback passed computer tests; audible output and game speed still need Switch 2 hardware testing.
+For NAS setup, open the **NAS** tab and press **Y**. Use an IPv4 address and a dedicated, read-only SMB account. [See the full controls and NAS guide](https://github.com/blueshockz47/NS2xN64-Enhanced/blob/feature/core-lab/README.md).
 
 ## Test status
 
-Native Ounce SDK build passed. On Linux, the real core rendered **180 video frames and emitted 131,088 stereo audio frames per run**, across three consecutive open/close cycles for each of the three display modes using the original diagnostic ROM. ROM byte order, bounded audio buffering, and authenticated signed SMB2 listing/read and byte-exact SD copying passed computer tests. Try first with the diagnostic cartridge on SD and NAS, then play an owned game for a few minutes. The test cartridge shows color bars and emits a tone; use low volume.
+Native Switch 2 compilation and computer tests passed. Both cores saved and loaded states after restarting on the host. Compatibility, audio, and two-player pairing in this exact build still need physical Switch 2 testing.
 
-The ARM64 JIT build links successfully; its console execution, rendering in commercial games, performance and audible playback are **not yet verified on Switch 2 hardware**. This build does not claim full speed or glitch-free audio across the library. One controller, cartridge saves, no save states, no commercial ROMs, and no BIOS downloads.
+## License and credits
 
-## Build and credits
+The NS2xN64 frontend is licensed under [GPL-2.0-or-later](LICENSE). Third-party components retain their own licenses. Thanks to the teams behind ParaLLEl-N64, Mupen64Plus-Next, GLideN64, and libsmb2; to Gent for the [GPL-licensed cheats catalog](https://github.com/mupen64plus/mupen64plus-core/blob/f215da56a150683005813e6795ed473a4d45bf2f/data/mupencheat.txt); and to the contributors credited in the [preview documentation](https://github.com/blueshockz47/NS2xN64-Enhanced/blob/feature/core-lab/README.md#build-and-credits). Not affiliated with Nintendo.
 
-Run `bash tools/build.sh` with devkitA64, the Ounce Switch 2 SDK, and their Switch/Switch 2 portlibs installed. `DEVKITPRO` defaults to `/opt/devkitpro`. The output is `dist/NS2xN64.nro`. Run `bash tools/test.sh` for ROM/SMB parser and audio unit tests. See [DEVELOPMENT.md](DEVELOPMENT.md) for diagnostic/SMB testing.
+## Support
 
-- [Mupen64Plus-Next](https://github.com/libretro/mupen64plus-libretro-nx), including GLideN64, for emulation and rendering.
-- Selected rendering and ARM64 JIT changes adapted from [RetroArch for Switch 2 core patch](https://github.com/NerdsMcGee/retroarch-s2/blob/424b87a773a5e6122903302d84abe5f22fe03cd2/switch2/patches/libretro-mupen64plus_next.patch), with project-specific lifecycle checks.
-- [libsmb2](https://github.com/sahlberg/libsmb2) for signed network reads.
-- Open Sans is an unmodified font asset with its own license under `assets/fonts/`.
-- NS2xN64 frontend is GPL-2.0-or-later; bundled components retain their original licenses. Not affiliated with Nintendo.
+[![Buy me a coffee on Ko-fi](https://img.shields.io/badge/Ko--fi-Buy%20me%20a%20coffee-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/blueshockz47)
+
+Support is optional. Thanks for trying NS2xN64!
