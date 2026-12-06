@@ -10,3 +10,5 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc -DNS2N64_PARSE_ONLY tests/rom_tes
 "$tmp/rom"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc tests/defaults_test.cpp -o "$tmp/defaults"
 "$tmp/defaults"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc -DNS2N64_PARSE_ONLY tests/settings_test.cpp src/settings.cpp src/ns2_smb.cpp -o "$tmp/settings"
+"$tmp/settings"

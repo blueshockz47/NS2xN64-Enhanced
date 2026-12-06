@@ -4,6 +4,7 @@
 #include "ns2_smb.h"
 #include "render.h"
 #include "rom.h"
+#include "settings.h"
 #include <libretro.h>
 #include <EGL/egl.h>
 #include <algorithm>
@@ -36,6 +37,8 @@ static retro_hw_render_callback hw{};
 static retro_system_av_info av{};
 static ns2ui::AudioStream pcm;
 static bool inCore=false,started=false,paused=false;
+static ns64::Display displayMode=ns64::Display::Original;
+static std::string smbPath,displayPath;
 static unsigned coreFrames=0,audioFrames=0;
 static uint64_t gameKey=0,savedKey=0;
 static std::string current;
@@ -64,7 +67,7 @@ static bool env(unsigned cmd,void* arg){
  case RETRO_ENVIRONMENT_SET_GEOMETRY:av.geometry=*static_cast<retro_game_geometry*>(arg);return true;
  case RETRO_ENVIRONMENT_GET_VARIABLE:{
    auto& v=*static_cast<retro_variable*>(arg);v.value=nullptr;
-   v.value=v.key?ns64::coreOption(v.key):nullptr;
+   v.value=v.key?ns64::coreOption(v.key,displayMode):nullptr;
    return v.value!=nullptr;
  }
  case RETRO_ENVIRONMENT_SET_HW_RENDER:{
@@ -165,7 +168,7 @@ static void close_game(){
  audio_off();inCore=started=paused=false;hw={};gfx::game(0,0,false);
 }
 static bool boot(std::vector<uint8_t>& rom,const std::string& name){
- if(!ns64::normalize(rom.data(),rom.size()))return false;
+ if(!ns64::normalize(rom.data(),rom.size())||!gfx::configure_game(displayMode))return false;
  gameKey=ns64::game_id(rom.data(),rom.size());
  retro_set_environment(env);retro_set_video_refresh(video);retro_set_audio_sample(oneSample);retro_set_audio_sample_batch(sound);
  retro_set_input_poll(noop);retro_set_input_state(input);
@@ -223,11 +226,61 @@ static bool local_read(const std::string& path,Queue& q){
    }
  }fclose(f);return ok&&!q.cancel;
 }
-static bool load_config(ns2smb::Config& c){
- FILE* f=fopen((std::string(dataDir)+"/smb.conf").c_str(),"rb");if(!f)return false;
- char b[4097];size_t n=fread(b,1,sizeof b,f);const bool ok=!ferror(f)&&n<sizeof b;fclose(f);
- return ok&&ns2smb::parse(std::string(b,n),c);
+static bool load_config(ns2smb::Config& c){return ns64::readSmb(smbPath,c);}
+static const char* mode_label(){
+ return displayMode==ns64::Display::Full2x?"Full Screen 2x":"Original 4:3";
 }
+static const char* mode_detail(){
+ return displayMode==ns64::Display::Full2x?"Fills the screen. Higher GPU load.":"1x native rendering. Keeps 4:3.";
+}
+static bool change_mode(){
+ const auto next=displayMode==ns64::Display::Full2x?ns64::Display::Original:ns64::Display::Full2x;
+ if(!ns64::writeDisplay(displayPath,next))return false;
+ displayMode=next;return true;
+}
+static constexpr const char* names[]={
+ "Game display","NAS IPv4 address","Share name","Folder (optional)","Username","Password","Domain (optional)","Save NAS settings"
+};
+static std::array<std::string*,6> edit_fields(ns2smb::Config& cfg){
+ return {&cfg.host,&cfg.share,&cfg.folder,&cfg.user,&cfg.password,&cfg.domain};
+}
+static void settings(ns2smb::Config& cfg,int selected,const std::string& msg){
+ gfx::panel(115,30,1050,660,28,0x231b44fa);
+ gfx::text(153,54,38,white,"Settings");
+ gfx::text(155,113,18,aqua,"DISPLAY & NETWORK STORAGE");
+ const auto a=edit_fields(cfg);
+ for(int i=0;i<8;i++){
+   const int y=150+i*54;
+   gfx::panel(152,y,976,46,12,i==selected?0x392463ef:0x241839df,i==selected);
+   gfx::text(173,y+8,21,white,names[i]);
+   if(i==0){gfx::text(535,y+10,18,lilac,std::string(mode_label())+"  /  "+mode_detail(),560);}
+   if(i>=1&&i<=6){
+     const auto& val=*a[i-1];
+     const std::string display=i==5?(val.empty()?"Not set":"Set (hidden)"):val;
+     gfx::text(535,y+10,18,val.empty()?muted:white,display.empty()?"Not set":display,560);
+   }
+   if(i==7)gfx::text(535,y+10,18,lilac,"Save and return to the library",560);
+ }
+ gfx::text(154,603,18,white,msg,960);
+ gfx::text(154,643,17,muted,"A  Edit / select     B  Back without saving NAS changes");
+}
+#ifdef __SWITCH__
+static bool edit_keyboard(int i,std::string& value){
+ const bool secret=i==5;SwkbdConfig k;
+ if(R_FAILED(swkbdCreate(&k,0)))return false;
+ if(secret){swkbdConfigMakePresetPassword(&k);swkbdConfigSetDicFlag(&k,0);}
+ else swkbdConfigMakePresetDefault(&k);
+ swkbdConfigSetHeaderText(&k,names[i]);
+ swkbdConfigSetStringLenMax(&k,i==1?15:128);
+ if(secret)swkbdConfigSetGuideText(&k,"Enter a new password. Leave empty to keep the current one.");
+ else swkbdConfigSetInitialText(&k,value.c_str());
+ char buf[513]{};
+ const auto result=swkbdShow(&k,buf,sizeof buf);swkbdClose(&k);
+ if(R_SUCCEEDED(result)&&(!secret||buf[0]))value=buf;
+ volatile char* clear=buf;for(size_t n=0;n<sizeof buf;n++)clear[n]=0;
+ return R_SUCCEEDED(result);
+}
+#endif
 static void library(const std::vector<std::string>& list,bool nas,int selection,int first,const std::string& status,const Queue* q){
  gfx::panel(30,26,1220,98,23,0x211c42e0);
  gfx::panel(48,45,65,58,14,0x56408bea,true);gfx::text(65,49,32,white,"64");
@@ -251,10 +304,11 @@ static void library(const std::vector<std::string>& list,bool nas,int selection,
  gfx::text(885,436,24,white,list.empty()?"Game library":list[selection],327);
  gfx::text(885,496,16,muted,nas?"Signed SMB 2/3   /   Read-only":"Z64   /   V64   /   N64");
  gfx::text(885,535,16,muted,"Cartridge saves are kept on SD.");
- gfx::text(885,575,16,lilac,"L3 + R3   In-game menu");
+ gfx::text(885,569,18,white,mode_label());
+ gfx::text(885,602,16,lilac,"R3   Settings");
  gfx::panel(30,654,1220,44,14,0x231e40e5);
- gfx::text(49,665,16,muted,"A  Play     X  Refresh     B  Exit",360);
- gfx::text(370,665,16,white,status,850);
+ gfx::text(49,665,16,muted,"A  Play    X  Refresh    Y  Display    B  Exit",385);
+ gfx::text(440,665,16,white,status,780);
  if(q&&!q->done){
    gfx::panel(320,262,640,182,23,0x38264ef8,true);
    gfx::text(357,283,27,white,q->fetch?"Loading cartridge":"Refreshing library");
@@ -265,7 +319,12 @@ static void library(const std::vector<std::string>& list,bool nas,int selection,
    gfx::text(358,389,17,muted,q->fetch?"B  Cancel":"Files will appear when the source responds.");
  }
 }
-static void init_dirs(){savDir=std::string(dataDir)+"/saves";sysDir=std::string(dataDir)+"/system";mkdir(dataDir,0777);mkdir(savDir.c_str(),0777);mkdir(sysDir.c_str(),0777);}
+static void init_dirs(){
+ savDir=std::string(dataDir)+"/saves";sysDir=std::string(dataDir)+"/system";
+ smbPath=std::string(dataDir)+"/smb.conf";displayPath=std::string(dataDir)+"/display.mode";
+ mkdir(dataDir,0777);mkdir(savDir.c_str(),0777);mkdir(sysDir.c_str(),0777);
+ displayMode=ns64::readDisplay(displayPath);
+}
 #ifdef __SWITCH__
 static void padInput(PadState& pad){
  const auto b=padGetButtons(&pad);
@@ -286,13 +345,14 @@ int main(){
  padConfigureInput(1,HidNpadStyleSet_NpadStandard);PadState pad;padInitializeDefault(&pad);
  {
  Queue q;auto listing=local_games();int selection=0,first=0;bool nas=false,task=false;
- std::string msg="Choose a cartridge",pending;
+ std::string msg="Choose a cartridge",pending,settingsMsg;
+ bool showSettings=false;int setting=0;ns2smb::Config draft;
  auto repeatAt=steady_clock::now(),deadline=repeatAt,saveAt=repeatAt;
  const auto refresh=[&](){
    if(task)return;
    if(nas){
      ns2smb::Config conf;
-     if(!net||!load_config(conf)){listing.clear();msg="Set up smb.conf in /switch/NS2xN64/.";return;}
+     if(!net||!load_config(conf)){listing.clear();msg="Press R3 and enter your NAS details in Settings.";return;}
      q.run(false,[&,conf](){return ns2smb::games(conf,q.names);});
    }else q.run(false,[&](){q.names=local_games();return true;});
    task=true;
@@ -328,9 +388,34 @@ int main(){
      }
      task=false;if(inCore)continue;
    }
+   if(showSettings){
+     if(down&HidNpadButton_B){showSettings=false;draft={};}
+     else{
+       if(down&HidNpadButton_AnyUp)setting=(setting+7)%8;
+       if(down&HidNpadButton_AnyDown)setting=(setting+1)%8;
+       if(down&HidNpadButton_A){
+         if(setting==0)settingsMsg=change_mode()?"Display saved for the next game.":"Could not save display mode.";
+         else if(setting==7){
+           if(ns64::writeSmb(smbPath,draft)){
+             showSettings=false;draft={};msg="NAS settings saved.";if(nas)refresh();
+           }else settingsMsg="Check IPv4 address, share, user and password. Make sure SD is writable.";
+         }else{
+           auto fields=edit_fields(draft);if(edit_keyboard(setting,*fields[setting-1]))settingsMsg="Select Save NAS settings when finished.";
+         }
+       }
+     }
+     if(showSettings){gfx::begin();settings(draft,setting,settingsMsg);gfx::present();}
+     svcSleepThread(15000000);continue;
+   }
    if(task){if(down&HidNpadButton_B)q.cancel=true;}
    else{
      if(down&HidNpadButton_B)break;
+     if(down&HidNpadButton_StickR){
+       draft={};load_config(draft);showSettings=true;setting=0;
+       settingsMsg="Use a read-only NAS account. Password is stored on the SD card.";
+       continue;
+     }
+     if(down&HidNpadButton_Y)msg=change_mode()?std::string(mode_label())+" selected.":"Could not save display mode.";
      if((down&HidNpadButton_R)&&!nas){nas=true;listing.clear();selection=first=0;refresh();}
      if((down&HidNpadButton_L)&&nas){nas=false;listing.clear();selection=first=0;refresh();}
      if(down&HidNpadButton_X)refresh();
@@ -346,7 +431,7 @@ int main(){
          if(nas){
            ns2smb::Config conf;
            if(net&&load_config(conf)){q.run(true,[&,name,conf](){return ns2smb::read_game(conf,name,q.rom,&q.read,&q.total,&q.cancel);});task=true;}
-           else msg="NAS configuration unavailable.";
+           else msg="Press R3 and enter your NAS details in Settings.";
          }else{q.run(true,[&,name](){return local_read(std::string(romDir)+"/"+name,q);});task=true;}
        }
      }
@@ -359,15 +444,25 @@ int main(){
 }
 #else
 int main(int argc,char** argv){
- init_dirs();if(!gfx::init("assets/fonts/OpenSans-Regular.ttf"))return 1;
+ init_dirs();
+ const bool hi=argc==3&&std::string(argv[1])=="--settings";
+ if(!gfx::init("assets/fonts/OpenSans-Regular.ttf",hi?1920:1280,hi?1080:720))return 1;
+ if(hi){
+   gfx::begin();ns2smb::Config sample{"192.0.2.14","Games","Nintendo 64","read-only","hidden-never-rendered",""};
+   settings(sample,5,"Save NAS settings to use this share.");const bool ok=gfx::capture(argv[2]);gfx::end();return ok?0:2;
+ }
+ const bool testFull=argc==4&&std::string(argv[3])=="--full";
+ displayMode=testFull?ns64::Display::Full2x:ns64::Display::Original;
  if(argc==3&&std::string(argv[1])=="--preview"){
    gfx::begin();library({"Sample cartridge 01.z64","Sample cartridge 02.v64","Homebrew test.n64"},false,0,0,"Choose a cartridge",nullptr);
    bool ok=gfx::capture(argv[2]);gfx::end();return ok?0:2;
  }
- if(argc!=3)return 2;
+ if(argc!=3&&!testFull)return 2;
  Queue q;if(!local_read(argv[1],q))return 3;
  for(unsigned cycle=0;cycle<3;cycle++){
    if(!boot(q.rom,"Test cartridge"))return 3;
+   const auto expected=ns64::game_surface(displayMode);
+   if(av.geometry.base_width!=expected.w||av.geometry.base_height!=expected.h)return 5;
    for(int i=0;i<180;i++){glBindFramebuffer(GL_FRAMEBUFFER,gfx::target());retro_run();audio_push();}
    gfx::begin(false);gfx::draw_game();
    if(cycle==2&&!gfx::capture(argv[2]))return 4;

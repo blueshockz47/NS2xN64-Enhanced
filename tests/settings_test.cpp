@@ -1,0 +1,30 @@
+#include "settings.h"
+#include "defaults.h"
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+#include <sys/stat.h>
+#include <unistd.h>
+int main(){
+ char dir[]="/tmp/ns64-settings-XXXXXX";
+ assert(mkdtemp(dir));
+ const std::string p=std::string(dir)+"/smb.conf",d=std::string(dir)+"/display.mode";
+ assert(ns64::readDisplay(d)==ns64::Display::Original);
+ assert(ns64::writeDisplay(d,ns64::Display::Full2x));
+ assert(ns64::readDisplay(d)==ns64::Display::Full2x);
+ assert(ns64::writeDisplay(d,ns64::Display::Original));
+ assert(ns64::readDisplay(d)==ns64::Display::Original);
+ assert(!std::strcmp(ns64::coreOption("mupen64plus-EnableNativeResFactor",ns64::Display::Full2x),"2"));
+ auto x=ns64::viewport(ns64::Display::Original,640,480),y=ns64::viewport(ns64::Display::Full2x,1280,960);
+ assert(x.x==160&&x.y==0&&x.w==960&&x.h==720);
+ assert(y.x==0&&y.y==0&&y.w==1280&&y.h==720);
+ assert(ns64::pixel_size(20,720)==20&&ns64::pixel_size(20,1080)==30&&ns64::pixel_size(20,2160)==60);
+ ns2smb::Config a{"192.0.2.1","Games","N64","reader","testing-only","HOME"},b;
+ assert(ns64::writeSmb(p,a)&&ns64::readSmb(p,b)&&b.password==a.password&&b.domain==a.domain);
+ struct stat st{};assert(stat(p.c_str(),&st)==0&&(st.st_mode&077)==0);
+ a.folder="../bad";assert(!ns64::writeSmb(p,a)&&ns64::readSmb(p,b)&&b.folder=="N64");
+ a.folder="N64";a.password="a\ndomain=fake";assert(!ns64::writeSmb(p,a));
+ assert(rename(p.c_str(),(p+".previous").c_str())==0&&ns64::readSmb(p,b)&&b.folder=="N64");
+ assert(unlink((p+".previous").c_str())==0&&unlink(d.c_str())==0&&rmdir(dir)==0);
+ puts("Saved display modes, full-screen geometry, native text scale, and validated SMB config PASS");
+}

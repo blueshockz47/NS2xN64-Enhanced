@@ -16,13 +16,15 @@ static EGLDisplay d=EGL_NO_DISPLAY;
 static EGLSurface surface=EGL_NO_SURFACE;
 static EGLContext ctx=EGL_NO_CONTEXT;
 static GLuint prog=0,vao=0,color=0,fbo=0,depth=0,fontTex=0;
-static FT_Library ft=nullptr;static FT_Face face=nullptr;
+static FT_Library ft=nullptr;static FT_Face face=nullptr,strong=nullptr;
 static GLint locRect,locUv,locTint,locRad,locMode;
 static int fbw=1280,fbh=720;static unsigned gw=0,gh=0;static bool invert=false;
 struct Glyph {int x,y,w,h,top,left,advance;};
 static std::map<unsigned,Glyph> glyphs;
 static int gx=1,gy=1,row=0;
-static constexpr int ATLAS=1024, GAME=640;
+static constexpr int ATLAS=2048;
+static ns64::Display displayMode=ns64::Display::Original;
+static ns64::Surface gameSize{0,0};
 static GLuint shader(GLenum type,const char* code){
  GLuint s=glCreateShader(type);glShaderSource(s,1,&code,nullptr);glCompileShader(s);
  GLint ok=0;glGetShaderiv(s,GL_COMPILE_STATUS,&ok);
@@ -36,7 +38,7 @@ static void tex(GLuint id,GLenum filter){
  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
 }
-bool init(const char* file){
+bool init(const char* file,int testWidth,int testHeight){
  const EGLint attr[]={EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_RENDERABLE_TYPE,EGL_OPENGL_ES3_BIT,
 #ifndef __SWITCH__
  EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,
@@ -47,9 +49,9 @@ bool init(const char* file){
  d=eglGetDisplay(EGL_DEFAULT_DISPLAY);
  if(d==EGL_NO_DISPLAY||!eglInitialize(d,nullptr,nullptr)||!eglBindAPI(EGL_OPENGL_ES_API)||!eglChooseConfig(d,attr,&cfg,1,&n)||!n)return false;
 #ifdef __SWITCH__
- surface=eglCreateWindowSurface(d,cfg,nwindowGetDefault(),nullptr);
+ (void)testWidth;(void)testHeight;surface=eglCreateWindowSurface(d,cfg,nwindowGetDefault(),nullptr);
 #else
- const EGLint ps[]={EGL_WIDTH,1280,EGL_HEIGHT,720,EGL_NONE};surface=eglCreatePbufferSurface(d,cfg,ps);
+ const EGLint ps[]={EGL_WIDTH,testWidth,EGL_HEIGHT,testHeight,EGL_NONE};surface=eglCreatePbufferSurface(d,cfg,ps);
 #endif
  ctx=eglCreateContext(d,cfg,EGL_NO_CONTEXT,ca);
  if(surface==EGL_NO_SURFACE||ctx==EGL_NO_CONTEXT||!eglMakeCurrent(d,surface,surface,ctx))return false;
@@ -81,13 +83,35 @@ bool init(const char* file){
  glGenVertexArrays(1,&vao);glGenTextures(1,&fontTex);tex(fontTex,GL_LINEAR);
  const std::vector<uint8_t> blank(ATLAS*ATLAS);
  glTexImage2D(GL_TEXTURE_2D,0,GL_R8,ATLAS,ATLAS,0,GL_RED,GL_UNSIGNED_BYTE,blank.data());
- glGenTextures(1,&color);tex(color,GL_LINEAR);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,GAME,GAME,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
- glGenRenderbuffers(1,&depth);glBindRenderbuffer(GL_RENDERBUFFER,depth);glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH24_STENCIL8,GAME,GAME);
- glGenFramebuffers(1,&fbo);glBindFramebuffer(GL_FRAMEBUFFER,fbo);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,color,0);
- glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_STENCIL_ATTACHMENT,GL_RENDERBUFFER,depth);
- if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)return false;glBindFramebuffer(GL_FRAMEBUFFER,0);
- return FT_Init_FreeType(&ft)==0&&FT_New_Face(ft,file,0,&face)==0;
+ glGenTextures(1,&color);glGenRenderbuffers(1,&depth);glGenFramebuffers(1,&fbo);
+ if(FT_Init_FreeType(&ft)||FT_New_Face(ft,file,0,&face))return false;
+ std::string heavier(file);
+ const auto tail=heavier.rfind("Regular.ttf");
+ if(tail!=std::string::npos){
+   heavier.replace(tail,11,"Semibold.ttf");
+   if(FT_New_Face(ft,heavier.c_str(),0,&strong))strong=nullptr;
+ }
+ return configure_game(ns64::Display::Original);
 }
+bool configure_game(ns64::Display mode){
+ const auto dim=ns64::game_surface(mode);
+ if(gameSize.w==dim.w&&gameSize.h==dim.h){displayMode=mode;return true;}
+ // Drain pre-existing GL errors so we can detect a failure to allocate
+ // the new bounded game surface instead of silently using the old one.
+ for(int i=0;i<16&&glGetError()!=GL_NO_ERROR;i++){}
+ glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);tex(color,GL_LINEAR);
+ glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,dim.w,dim.h,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+ glBindRenderbuffer(GL_RENDERBUFFER,depth);
+ glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH24_STENCIL8,dim.w,dim.h);
+ glBindFramebuffer(GL_FRAMEBUFFER,fbo);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,color,0);
+ glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_STENCIL_ATTACHMENT,GL_RENDERBUFFER,depth);
+ const bool ok=glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE&&glGetError()==GL_NO_ERROR;
+ if(ok){gameSize=dim;displayMode=mode;gw=gh=0;glViewport(0,0,dim.w,dim.h);glDisable(GL_SCISSOR_TEST);
+     glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);}
+ else gameSize={0,0};
+ glBindFramebuffer(GL_FRAMEBUFFER,0);return ok;
+}
+
 static void rect(float x,float y,float w,float h,float r,unsigned c,int mode,GLuint texture=0,float u=0,float v=0,float du=1,float dv=1){
  glUniform4f(locRect,x,y,w,h);glUniform4f(locUv,u,v,du,dv);
  glUniform4f(locTint,(c>>24)/255.f,((c>>16)&255)/255.f,((c>>8)&255)/255.f,(c&255)/255.f);
@@ -110,12 +134,13 @@ void panel(float x,float y,float w,float h,float r,unsigned c,bool active){
  if(active)rect(x-2,y-2,w+4,h+4,r+2,0x8963e9f8,0);
  rect(x,y,w,h,r,c,0);
 }
-static Glyph glyph(unsigned cp,int size){
- const unsigned key=(static_cast<unsigned>(size)<<21)|cp;
+static Glyph glyph(unsigned cp,int size,bool heavy){
+ const unsigned key=(static_cast<unsigned>(size)<<21)|cp|(heavy?1u<<30:0);
+ FT_Face font=heavy&&strong?strong:face;
  auto i=glyphs.find(key);if(i!=glyphs.end())return i->second;
- FT_Set_Pixel_Sizes(face,0,size);
- if(FT_Load_Char(face,cp,FT_LOAD_RENDER))return {};
- auto g=face->glyph;const int w=g->bitmap.width,h=g->bitmap.rows;
+ FT_Set_Pixel_Sizes(font,0,size);
+ if(FT_Load_Char(font,cp,FT_LOAD_RENDER|FT_LOAD_TARGET_NORMAL))return {};
+ auto g=font->glyph;const int w=g->bitmap.width,h=g->bitmap.rows;
  if(gx+w+1>=ATLAS){gx=1;gy+=row+1;row=0;}
  if(gy+h+1>=ATLAS){gx=gy=1;row=0;glyphs.clear();}
  if(w&&h){
@@ -127,7 +152,10 @@ static Glyph glyph(unsigned cp,int size){
  gx+=w+1;row=std::max(row,h);glyphs.emplace(key,value);return value;
 }
 void text(float x,float y,int size,unsigned c,const std::string& str,float max){
- const float end=x+max;
+ const float sx=std::max(1,fbw)/1280.f,sy=std::max(1,fbh)/720.f;
+ const auto ppem=ns64::pixel_size(size,fbh);
+ const float end=x+max,baseline=ns64::snap(y,sy)+ppem/sy;
+ x=ns64::snap(x,sx);
  // Decode UTF-8 but reject invalid continuation bytes and surrogate codepoints.
  for(size_t i=0;i<str.size();){
    unsigned cp=uint8_t(str[i++]);int n=0;unsigned low=0;
@@ -137,21 +165,24 @@ void text(float x,float y,int size,unsigned c,const std::string& str,float max){
    else if(cp>127)cp='?';
    while(n--){if(i>=str.size()||(uint8_t(str[i])&192)!=128){cp='?';break;}cp=(cp<<6)|(uint8_t(str[i++])&63);}
    if(cp<low||cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff))cp='?';
-   const Glyph g=glyph(cp,size);if(x+std::max(g.advance,g.left+g.w)>end)break;
-   if(g.w&&g.h)rect(x+g.left,y+size-g.top,g.w,g.h,0,c,1,fontTex,float(g.x)/ATLAS,float(g.y)/ATLAS,float(g.w)/ATLAS,float(g.h)/ATLAS);
-   x+=g.advance;
+   const Glyph g=glyph(cp,ppem,size>=20);
+   if(x+std::max(g.advance,g.left+g.w)/sy>end)break;
+   if(g.w&&g.h)rect(ns64::snap(x+g.left/sy,sx),baseline-g.top/sy,
+       g.w/sy,g.h/sy,0,c,1,fontTex,float(g.x)/ATLAS,float(g.y)/ATLAS,float(g.w)/ATLAS,float(g.h)/ATLAS);
+   x+=g.advance/sy;
  }
 }
 GLuint target(){return fbo;}
-void game(unsigned w,unsigned h,bool flip){gw=std::min(w,unsigned(GAME));gh=std::min(h,unsigned(GAME));invert=flip;}
+void game(unsigned w,unsigned h,bool flip){gw=std::min(w,gameSize.w);gh=std::min(h,gameSize.h);invert=flip;}
 void draw_game(){
  glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);
  if(!gw||!gh)return;
- const float scale=std::min(1280.f/gw,720.f/gh),w=gw*scale,h=gh*scale;
- rect((1280-w)/2,(720-h)/2,w,h,0,0xffffffff,2,color,0,invert?float(gh)/GAME:0,float(gw)/GAME,(invert?-float(gh):float(gh))/GAME);
+ const auto v=ns64::viewport(displayMode,gw,gh);
+ rect(v.x,v.y,v.w,v.h,0,0xffffffff,2,color,0,invert?float(gh)/gameSize.h:0,
+      float(gw)/gameSize.w,(invert?-float(gh):float(gh))/gameSize.h);
 }
 void end(){
- if(face)FT_Done_Face(face);if(ft)FT_Done_FreeType(ft);
+ if(strong)FT_Done_Face(strong);if(face)FT_Done_Face(face);if(ft)FT_Done_FreeType(ft);
  if(d!=EGL_NO_DISPLAY){eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
  if(ctx!=EGL_NO_CONTEXT)eglDestroyContext(d,ctx);if(surface!=EGL_NO_SURFACE)eglDestroySurface(d,surface);eglTerminate(d);}
 }
