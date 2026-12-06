@@ -69,12 +69,23 @@ bool init(const char* file,int testWidth,int testHeight){
  void main(){
  if(mode==1){outColor=vec4(tint.rgb,tint.a*texture(tex0,uv).r);return;}
  if(mode==2){outColor=vec4(texture(tex0,uv).rgb,1.);return;}
- if(mode==3){float glow=exp(-3.3*length((local-vec2(.8,.14))*vec2(1.05,1.6)));
- outColor=vec4(vec3(.026,.023,.072)+vec3(.21,.105,.36)*glow,1.);return;}
+ if(mode==3){
+    float violet=exp(-3.3*length((local-vec2(.78,.12))*vec2(1.05,1.6)));
+    float teal=exp(-4.3*length((local-vec2(.13,.25))*vec2(.9,1.3)));
+    float x=local.x,waves=0.;
+    for(int i=0;i<3;i++){
+      float t=float(i);
+      float y=.708+.063*sin(5.2*x+t*.38)+.019*t;
+      waves+=exp(-abs(local.y-y)*340.)*smoothstep(.0,.30,x)*(1.-.6*x);
+    }
+    outColor=vec4(vec3(.029,.025,.073)+vec3(.18,.086,.30)*violet+vec3(.013,.062,.088)*teal+vec3(.050,.039,.096)*waves,1.);
+    return;
+ }
+ if(rad==0.&&rect.z>1200.&&rect.w>700.){outColor=tint;return;}
  vec2 halfSize=rect.zw*.5;vec2 q=abs((local-.5)*rect.zw)-(halfSize-vec2(rad));
  float dist=length(max(q,0.))+min(max(q.x,q.y),0.)-rad;
  float edge=1.-smoothstep(-2.,-.3,dist);
- outColor=vec4(tint.rgb+vec3(.10,.09,.16)*(1.-local.y)+vec3(.22,.19,.33)*edge,tint.a*(1.-smoothstep(-.5,.65,dist)));})";
+ outColor=vec4(tint.rgb+vec3(.073,.065,.114)*(1.-local.y)+vec3(.13,.12,.19)*edge,tint.a*(1.-smoothstep(-.5,.65,dist)));})";
  GLuint v=shader(GL_VERTEX_SHADER,vs),f=shader(GL_FRAGMENT_SHADER,fs);
  if(!v||!f)return false;prog=glCreateProgram();glAttachShader(prog,v);glAttachShader(prog,f);glLinkProgram(prog);
  glDeleteShader(v);glDeleteShader(f);GLint ok=0;glGetProgramiv(prog,GL_LINK_STATUS,&ok);if(!ok)return false;

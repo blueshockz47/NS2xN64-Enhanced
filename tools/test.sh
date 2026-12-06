@@ -16,3 +16,6 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc tests/pacing_test.cpp -o "$tmp/pa
 "$tmp/pace"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc -DNS2N64_PARSE_ONLY tests/sd_copy_test.cpp src/sd_copy.cpp src/ns2_smb.cpp -o "$tmp/copy"
 "$tmp/copy"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc tests/frontend_test.cpp -o "$tmp/frontend"
+"$tmp/frontend"
+if [[ $# -ge 1 ]]; then python3 tests/renderer_policy_test.py "$1"; fi

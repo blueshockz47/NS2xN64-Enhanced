@@ -5,7 +5,8 @@
  X(retro_set_environment) X(retro_set_video_refresh) X(retro_set_audio_sample) \
  X(retro_set_audio_sample_batch) X(retro_set_input_poll) X(retro_set_input_state) \
  X(retro_init) X(retro_deinit) X(retro_load_game) X(retro_unload_game) \
- X(retro_get_system_av_info) X(retro_get_memory_data) X(retro_get_memory_size) X(retro_run)
+ X(retro_get_system_av_info) X(retro_get_memory_data) X(retro_get_memory_size) X(retro_run) \
+ X(retro_cheat_set) X(retro_cheat_reset) X(retro_set_controller_port_device)
 #define NS64_FIELD(api) decltype(&::api) api;
 struct CoreApi { NS64_CORE_APIS(NS64_FIELD) };
 #undef NS64_FIELD

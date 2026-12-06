@@ -56,9 +56,34 @@ bool readAutoJit(const std::string& path){
 }
 bool writeAutoJit(const std::string& path,bool enabled){return store(path,enabled?"auto\n":"safe\n");}
 bool readAltCore(const std::string& path){
- std::string data;return readBounded(path,data)&&data=="parallel-lab\n";
+ std::string data;return !readBounded(path,data)||data!="mupen-next\n";
 }
 bool writeAltCore(const std::string& path,bool enabled){return store(path,enabled?"parallel-lab\n":"mupen-next\n");}
+void readOptions(const std::string& path,bool& fps,bool& sound){
+ std::string data;fps=false;sound=true;
+ if(readBounded(path,data)&&data.size()==3&&(data[0]=='0'||data[0]=='1')&&(data[1]=='0'||data[1]=='1')&&data[2]=='\n'){
+   fps=data[0]=='1';sound=data[1]=='1';
+ }
+}
+bool writeOptions(const std::string& path,bool fps,bool sound){
+ return store(path,std::string{fps?'1':'0',sound?'1':'0','\n'});
+}
+std::vector<std::string> readList(const std::string& path,size_t limit){
+ std::string data;std::vector<std::string> out;
+ if(readBounded(path,data)){
+   size_t start=0;
+   for(size_t end;out.size()<limit&&(end=data.find('\n',start))!=data.npos;start=end+1){
+     auto key=data.substr(start,end-start);
+     if(key.size()==16&&key.find_first_not_of("0123456789abcdef")==key.npos)out.push_back(std::move(key));
+   }
+ }
+ return out;
+}
+bool writeList(const std::string& path,const std::vector<std::string>& values){
+ std::string data;
+ for(const auto& key:values){if(key.size()!=16||key.find_first_not_of("0123456789abcdef")!=key.npos)return false;data+=key+'\n';}
+ return data.size()<4097&&store(path,data);
+}
 bool readSmb(const std::string& path,ns2smb::Config& out){
  std::string data;return readBounded(path,data)&&ns2smb::parse(data,out);
 }

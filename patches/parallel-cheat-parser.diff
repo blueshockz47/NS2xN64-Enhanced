@@ -1,0 +1,11 @@
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -4808,7 +4808,7 @@
+       {
+          if (matchLength)
+          {
+-            char *codePartS = (char*)calloc(matchLength, sizeof(*codePartS));
++            char *codePartS = (char*)calloc(matchLength + 1, sizeof(*codePartS));
+ 
+             strncpy(codePartS,codeLine+cursor-matchLength,matchLength);
+             codePartS[matchLength]=0;

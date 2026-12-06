@@ -14,4 +14,13 @@ For a host EGL renderer/core test, build the pinned core with `platform=unix FOR
 
 Use `--full` or `--performance` as the third diagnostic argument. For modal screenshots, use `--nas-options`, `--pause`, `--display` or `--settings` instead of the cartridge path. Pacing is measured as completed core steps per second divided by the core's reported target rate.
 
-Core Lab pin: ParaLLEl-N64 `c994dee138110a7386e3539d94222c14730a2a50`. The two cores are compiled separately. The alternative object keeps its own libretro-common implementation and exports only the 14 renamed entry points and one CPU mode query. `patches/parallel-reentry.diff` fixes core shutdown and resets the device on a real stop so the alternate code can stay mapped while Mupen is used. It only applies to the ParaLLEl-N64 source. `--alt` in the dual-core host harness runs ParaLLEl-N64 → Mupen64Plus-Next → ParaLLEl-N64 within one process. `--grid` renders the PCSX-style library controls. Native JIT and commercial ROM behavior must be verified on console.
+Core Lab pin: ParaLLEl-N64 `c994dee138110a7386e3539d94222c14730a2a50`. The two cores are compiled separately. The alternative object keeps its own libretro-common implementation and exports only the 17 renamed entry points and one CPU mode query. `patches/parallel-reentry.diff` fixes core shutdown and resets the device on a real stop so the alternate code can stay mapped while Mupen is used. It only applies to the ParaLLEl-N64 source. `--alt` in the dual-core host harness runs ParaLLEl-N64 → Mupen64Plus-Next → ParaLLEl-N64 within one process. `--grid` renders the PCSX-style library controls. Native JIT and commercial ROM behavior must be verified on console.
+
+
+## v0.1.6 preview validation
+
+- Verified archive builds: `NS64_BUNDLED_SOURCES=1 bash tools/build.sh`, with both bundled source ZIPs unpacked into the source directory. Verify the archive checksums before compiling; only the declared pins are used. A changed patch requires a clean core directory.
+- `bash tools/test.sh build/mupen-bundled` additionally runs the renderer-policy tests against the patched source path. Without the argument it runs only self-contained unit tests.
+- Run the host harness with `cartridge.z64 capture.ppm --patch` in a clean working directory. It verifies ROM mismatch rejection, actual writes through each core, clean relaunch without cheats, and disabled save writes in patched sessions.
+- `--alt` repeats alternate → primary → alternate rendering/audio; `--preview`, `--display`, `--controllers`, `--nas-options`, and `--exit` generate host framebuffer images.
+- The two Joy-Con cutover uses the system pairing applet and native per-controller polling, without loader changes. Automated checks cover rotation and button routing; real Joy-Con pairing and multiplayer remain hardware-only.
