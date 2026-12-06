@@ -40,7 +40,15 @@ static retro_system_av_info av{};
 static ns2ui::AudioStream pcm;
 static bool inCore=false,started=false,paused=false;
 static ns64::Display displayMode=ns64::Display::Original;
-static std::string smbPath,displayPath;
+static std::string smbPath,displayPath,cpuPath;
+static bool autoJit=true,activeJit=false,kartProfile=false;
+#ifdef __SWITCH__
+extern "C" int ns64_prepare_jit(void);
+extern "C" void ns64_release_jit(void);
+#endif
+static const char* cpu_status(){
+ return activeJit?"ARM64 JIT":autoJit?"Interpreter (JIT unavailable)":"Interpreter (Safe mode)";
+}
 static unsigned coreFrames=0,audioFrames=0;
 static uint64_t gameKey=0,savedKey=0;
 static std::string current;
@@ -69,7 +77,7 @@ static bool env(unsigned cmd,void* arg){
  case RETRO_ENVIRONMENT_SET_GEOMETRY:av.geometry=*static_cast<retro_game_geometry*>(arg);return true;
  case RETRO_ENVIRONMENT_GET_VARIABLE:{
    auto& v=*static_cast<retro_variable*>(arg);v.value=nullptr;
-   v.value=v.key?ns64::coreOption(v.key,displayMode):nullptr;
+   v.value=v.key?ns64::coreOption(v.key,displayMode,activeJit,kartProfile):nullptr;
    return v.value!=nullptr;
  }
  case RETRO_ENVIRONMENT_SET_HW_RENDER:{
@@ -167,11 +175,18 @@ static bool save(){
 static void close_game(){
  if(inCore){save();retro_unload_game();}
  if(started){retro_deinit();if(hw.context_destroy)hw.context_destroy();}
- audio_off();inCore=started=paused=false;hw={};gfx::game(0,0,false);
+#ifdef __SWITCH__
+ ns64_release_jit();
+#endif
+ audio_off();inCore=started=paused=activeJit=kartProfile=false;hw={};gfx::game(0,0,false);
 }
 static bool boot(std::vector<uint8_t>& rom,const std::string& name){
  if(!ns64::normalize(rom.data(),rom.size())||!gfx::configure_game(displayMode))return false;
  gameKey=ns64::game_id(rom.data(),rom.size());
+ kartProfile=ns64::mario_kart(rom.data(),rom.size());
+#ifdef __SWITCH__
+ activeJit=autoJit&&ns64_prepare_jit();
+#endif
  retro_set_environment(env);retro_set_video_refresh(video);retro_set_audio_sample(oneSample);retro_set_audio_sample_batch(sound);
  retro_set_input_poll(noop);retro_set_input_state(input);
  retro_init();started=true;
@@ -276,10 +291,11 @@ static void settings(ns2smb::Config& cfg,bool nasTab,int selected,const std::str
  hint(152,115,162,"L","Display",!nasTab);
  hint(326,115,162,"R","NAS / SMB",nasTab);
  if(!nasTab){
-   menu_row(169,names[0],std::string(mode_label())+"  /  "+mode_detail(),true);
-   gfx::text(175,242,22,white,"Choose Performance if a game struggles at 2x.");
-   gfx::text(175,282,19,muted,"Lower resolution frees GPU time. Game timing and audio pitch stay the same.");
-   gfx::text(175,317,19,muted,"Changes apply at the next launch. Games keep their own frame rates.");
+   menu_row(169,names[0],std::string(mode_label())+"  /  "+mode_detail(),selected==0);
+   menu_row(223,"CPU engine",autoJit?"Auto JIT (recommended)":"Safe interpreter",selected==1);
+   gfx::text(175,298,21,white,"Start with Performance when testing a slow game.");
+   gfx::text(175,337,19,muted,"Auto JIT falls back if the current loader does not support it.");
+   gfx::text(175,372,19,muted,"Changes apply at next launch. Original game timing is preserved.");
  }else{
    const auto a=edit_fields(cfg);
    for(int i=1;i<=7;i++){
@@ -290,7 +306,7 @@ static void settings(ns2smb::Config& cfg,bool nasTab,int selected,const std::str
  }
  gfx::text(154,554,18,white,msg,960);
  hint(152,619,155,"A",nasTab?"Select":"Change",true);
- hint(325,619,195,"D-pad",nasTab?"Navigate":"Change",false,58);
+ hint(325,619,195,"D-pad","Navigate",false,58);
  hint(538,619,145,"B","Back");
 }
 static void pause_menu(int selected,const std::string& title,const std::string& pace){
@@ -298,7 +314,8 @@ static void pause_menu(int selected,const std::string& title,const std::string& 
  gfx::panel(228,135,824,450,28,0x231b44fb,true);
  gfx::text(267,166,35,white,"Game paused");
  gfx::text(269,222,21,lilac,title,735);
- gfx::text(269,256,17,muted,pace,735);
+ gfx::text(269,253,17,muted,pace,735);
+ gfx::text(269,277,16,aqua,std::string(cpu_status())+"   /   "+mode_label(),735);
  const char* rows[]={"Resume game","Return to library"};
  for(int i=0;i<2;++i){
    const int y=305+63*i;
@@ -381,9 +398,9 @@ static void library(const std::vector<std::string>& list,bool nas,int selection,
 }
 static void init_dirs(){
  savDir=std::string(dataDir)+"/saves";sysDir=std::string(dataDir)+"/system";
- smbPath=std::string(dataDir)+"/smb.conf";displayPath=std::string(dataDir)+"/display.mode";
+ smbPath=std::string(dataDir)+"/smb.conf";displayPath=std::string(dataDir)+"/display.mode";cpuPath=std::string(dataDir)+"/cpu.mode";
  mkdir(dataDir,0777);mkdir(savDir.c_str(),0777);mkdir(sysDir.c_str(),0777);
- displayMode=ns64::readDisplay(displayPath);
+ displayMode=ns64::readDisplay(displayPath);autoJit=ns64::readAutoJit(cpuPath);
 }
 #ifdef __SWITCH__
 static void padInput(PadState& pad){
@@ -409,7 +426,7 @@ int main(){
  bool showSettings=false,nasSettings=false,showNasActions=false;int setting=1,pauseRow=0;ns2smb::Config draft;
  auto repeatAt=steady_clock::now(),saveAt=repeatAt,launchAt=repeatAt,paceAt=repeatAt;
  ns64::Pacer pacer;
- unsigned measured=0;std::string pace="Measuring emulation pace...";
+ unsigned measured=0,lastPresented=0;bool oldHint=false,oldPaused=false;std::string pace="Measuring emulation pace...";
  const auto refresh=[&](){
    if(task)return;
    if(nas){
@@ -468,10 +485,17 @@ int main(){
        }
        if(after>=saveAt){save();saveAt=after+seconds(20);}
      }
-     gfx::begin(false);gfx::draw_game();
-     if(paused)pause_menu(pauseRow,current,pace);
-     else if(now-launchAt<seconds(3))hint(535,666,210,"(-)","Game menu",false,45);
-     gfx::present();if(paused)svcSleepThread(10000000);continue;
+     const bool showHint=!paused&&now-launchAt<seconds(3);
+     // No need to redraw or swap a duplicate frame. Changes to the pause
+     // overlay and the start hint still update immediately.
+     if(paused||oldPaused!=paused||oldHint!=showHint||lastPresented!=coreFrames){
+       gfx::begin(false);gfx::draw_game();
+       if(paused)pause_menu(pauseRow,current,pace);
+       else if(showHint)hint(535,666,210,"(-)","Game menu",false,45);
+       gfx::present();oldHint=showHint;oldPaused=paused;lastPresented=coreFrames;
+     }
+     if(paused)svcSleepThread(10000000);
+     continue;
    }
 
    if(task&&q.done){
@@ -484,7 +508,7 @@ int main(){
           else if(q.cancel)msg="Copy cancelled.";
           else msg="Copy failed. Check the NAS connection and available SD space.";
         }else if(!q.cancel&&q.ok&&boot(q.rom,pending)){
-          launchAt=paceAt=steady_clock::now();measured=0;pace="Measuring emulation pace...";
+          launchAt=paceAt=steady_clock::now();measured=0;lastPresented=0;oldHint=false;oldPaused=false;pace="Measuring emulation pace...";
           pacer.reset(launchAt,av.timing.fps);saveAt=launchAt+seconds(20);
         }
         else msg=q.cancel?"Loading cancelled":"Unable to open cartridge.";
@@ -507,11 +531,15 @@ int main(){
    if(showSettings){
      if(down&HidNpadButton_B){showSettings=false;draft={};}
      else{
-       if(down&HidNpadButton_L){nasSettings=false;settingsMsg.clear();}
-       if(down&HidNpadButton_R){nasSettings=true;settingsMsg="Use a read-only NAS account. Password is stored on the SD card.";}
+       if(down&HidNpadButton_L){nasSettings=false;setting=0;settingsMsg.clear();}
+       if(down&HidNpadButton_R){nasSettings=true;setting=1;settingsMsg="Use a read-only NAS account. Password is stored on the SD card.";}
        if(!nasSettings){
+         if(down&(HidNpadButton_AnyUp|HidNpadButton_AnyDown))setting=1-setting;
          if(down&(HidNpadButton_A|HidNpadButton_AnyLeft|HidNpadButton_AnyRight)){
-           settingsMsg=change_mode((down&HidNpadButton_AnyLeft)?-1:1)?"Display saved for the next game.":"Could not save display mode.";
+           bool ok=false;
+           if(setting==0)ok=change_mode((down&HidNpadButton_AnyLeft)?-1:1);
+           else if((ok=ns64::writeAutoJit(cpuPath,!autoJit)))autoJit=!autoJit;
+           settingsMsg=ok?"Saved for the next game.":"Could not save this setting.";
          }
        }else{
          if(down&HidNpadButton_AnyUp)setting=setting==1?7:setting-1;
@@ -534,7 +562,7 @@ int main(){
    else{
      if(down&HidNpadButton_B)break;
      if(down&(HidNpadButton_Y|HidNpadButton_StickR)){
-       draft={};load_config(draft);showSettings=true;nasSettings=nas;setting=1;
+       draft={};load_config(draft);showSettings=true;nasSettings=nas;setting=nas?1:0;
        settingsMsg=nas?"Use a read-only NAS account. Password is stored on the SD card.":"";
        continue;
      }
@@ -571,7 +599,7 @@ int main(int argc,char** argv){
    gfx::begin();ns2smb::Config sample{"192.0.2.14","Games","Nintendo 64","read-only","hidden-never-rendered",""};
    if(view=="--nas-options"){library({"Sample cartridge.z64"},true,0,0,"Choose a cartridge",nullptr);nas_actions("Sample cartridge.z64");}
    else if(view=="--pause")pause_menu(0,"Sample cartridge","Emulation pace: 100%  /  59.94 of 59.94 Hz");
-   else settings(sample,view=="--settings",5,view=="--settings"?"Save NAS settings to use this share.":"");
+   else settings(sample,view=="--settings",view=="--settings"?5:1,view=="--settings"?"Save NAS settings to use this share.":"");
    const bool ok=gfx::capture(argv[2]);gfx::end();return ok?0:2;
  }
  const bool testFull=argc==4&&std::string(argv[3])=="--full";

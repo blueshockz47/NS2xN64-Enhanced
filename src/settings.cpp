@@ -51,6 +51,10 @@ Display readDisplay(const std::string& path){
 bool writeDisplay(const std::string& path,Display mode){
  return store(path,mode==Display::Full2x?"full2x\n":mode==Display::Performance?"performance\n":"original\n");
 }
+bool readAutoJit(const std::string& path){
+ std::string data;return !readBounded(path,data)||data!="safe\n";
+}
+bool writeAutoJit(const std::string& path,bool enabled){return store(path,enabled?"auto\n":"safe\n");}
 bool readSmb(const std::string& path,ns2smb::Config& out){
  std::string data;return readBounded(path,data)&&ns2smb::parse(data,out);
 }

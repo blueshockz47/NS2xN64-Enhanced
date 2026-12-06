@@ -16,16 +16,23 @@ pin(){
   test -d "$path/.git" || git init -q "$path"
   git -C "$path" cat-file -e "$commit^{commit}" 2>/dev/null || git -C "$path" fetch --quiet --depth=1 "$url" "$commit"
   git -C "$path" checkout --quiet --detach "$commit"
-  if [ "$path" = vendor/mupen64plus ] &&
-      git -C "$path" apply --reverse --check "$PWD/patches/0001-retire-cartridge-resources.patch" 2>/dev/null; then
-    git -C "$path" apply --reverse "$PWD/patches/0001-retire-cartridge-resources.patch"
+  if [ "$path" = vendor/mupen64plus ]; then
+    for patch in $(printf '%s\n' patches/*.patch | sort -r); do
+      if git -C "$path" apply --reverse --check "$PWD/$patch" 2>/dev/null; then
+        git -C "$path" apply --reverse "$PWD/$patch"
+      fi
+    done
   fi
   test -z "$(git -C "$path" status --porcelain --untracked-files=no)"
 }
 M=vendor/mupen64plus
+test -f "$P2/lib/kaihen-jit.o" && test -f "$P2/include/kaihen.h"
 pin "$M" https://github.com/libretro/mupen64plus-libretro-nx.git "$P"
-git -C "$M" apply "$PWD/patches/0001-retire-cartridge-resources.patch"
-make -C "$M" -j"$JOBS" platform=libnx ARCH=aarch64 LIBNX="$NX" WITH_DYNAREC= CC="aarch64-none-elf-gcc -DNO_ASM" CXX="aarch64-none-elf-g++ -DNO_ASM" GLES3=1 HAVE_LTCG=0 CPUOPTS="-mcpu=cortex-a78c+crypto -mtp=soft"
+for patch in patches/*.patch; do git -C "$M" apply "$PWD/$patch"; done
+# Switching from a cached-interpreter build requires a clean core build.
+marker="$M/.ns64-kaihen-jit-build"
+if ! test -f "$marker"; then make -C "$M" clean; touch "$marker"; fi
+make -C "$M" -j"$JOBS" platform=libnx ARCH=aarch64 LIBNX="$NX" WITH_DYNAREC=aarch64 GLES3=1 HAVE_LTCG=0 CC=aarch64-none-elf-gcc CXX=aarch64-none-elf-g++ CPUOPTS="-O3 -DNDEBUG -fsigned-char -ffast-math -fno-strict-aliasing -fomit-frame-pointer -mcpu=cortex-a78c+crypto -mtp=soft -D__SWITCH2__=1 -I$P2/include"
 if test -n "${NS64_SMB_INSTALL:-}"; then
   SMB="$NS64_SMB_INSTALL"
 else
@@ -40,9 +47,9 @@ aarch64-none-elf-g++ -std=gnu++17 -O2 -mcpu=cortex-a78c+crypto -mtp=soft -fPIE -
  -I"$NX/include" -I"$P2/include" -I"$P1/include" -I"$P1/include/freetype2" -I"$M/libretro-common/include" -I"$SMB/include" \
  -specs="$NX/switch.specs" -Wl,--gc-sections src/main.cpp src/render.cpp src/ns2_smb.cpp src/settings.cpp src/sd_copy.cpp \
  -L"$P2/lib" -L"$P1/lib" -L"$NX/lib" -L"$SMB/lib" -Wl,--start-group \
- "$M/mupen64plus_next_libretro_libnx.a" -lsmb2 -lfreetype -lharfbuzz -lpng16 -lbz2 -lz -lEGL -lGLESv2 -lglapi -ldrm_nouveau -lnx -lm -Wl,--end-group \
+ "$M/mupen64plus_next_libretro_libnx.a" "$P2/lib/kaihen-jit.o" -lsmb2 -lfreetype -lharfbuzz -lpng16 -lbz2 -lz -lEGL -lGLESv2 -lglapi -ldrm_nouveau -lnx -lm -Wl,--end-group \
  -o build/NS2xN64.elf
-nacptool --create 'NS2xN64' 'SwitchNest' '0.1.3-Test' build/NS2xN64.nacp
+nacptool --create 'NS2xN64' 'SwitchNest' '0.1.4-Test' build/NS2xN64.nacp
 icon=()
 if test -s assets/icon.jpg;then icon=(--icon=assets/icon.jpg);fi
 elf2nro build/NS2xN64.elf dist/NS2xN64.nro --nacp=build/NS2xN64.nacp --romfsdir=build/romfs "${icon[@]}"

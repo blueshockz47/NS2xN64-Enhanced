@@ -1,0 +1,281 @@
+diff --git a/GLideN64/src/Graphics/OpenGLContext/opengl_ColorBufferReaderWithPixelBuffer.cpp b/GLideN64/src/Graphics/OpenGLContext/opengl_ColorBufferReaderWithPixelBuffer.cpp
+index ac825de..1c07705 100644
+--- a/GLideN64/src/Graphics/OpenGLContext/opengl_ColorBufferReaderWithPixelBuffer.cpp
++++ b/GLideN64/src/Graphics/OpenGLContext/opengl_ColorBufferReaderWithPixelBuffer.cpp
+@@ -55,7 +55,18 @@ const u8 * ColorBufferReaderWithPixelBuffer::_readPixels(const ReadColorBufferPa
+ 	// If Sync, read pixels from the buffer, copy them to RDRAM.
+ 	// If not Sync, read pixels from the buffer, copy pixels from the previous buffer to RDRAM.
+ 	if (!_params.sync) {
++#if defined(__SWITCH2__)
++		// A PBO that was never filled (fresh reader) holds nothing to copy: mapping it
++		// only waits on the GPU for garbage, so skip the RDRAM update this time.
++		m_filled[m_curIndex] = true;
++#endif
+ 		m_curIndex = (m_curIndex + 1) % m_numPBO;
++#if defined(__SWITCH2__)
++		if (!m_filled[m_curIndex]) {
++			m_bindBuffer->bind(Parameter(GL_PIXEL_PACK_BUFFER), ObjectHandle::null);
++			return nullptr;
++		}
++#endif
+ 		m_bindBuffer->bind(Parameter(GL_PIXEL_PACK_BUFFER), ObjectHandle(m_PBO[m_curIndex]));
+ 	}
+ 
+diff --git a/GLideN64/src/Graphics/OpenGLContext/opengl_ColorBufferReaderWithPixelBuffer.h b/GLideN64/src/Graphics/OpenGLContext/opengl_ColorBufferReaderWithPixelBuffer.h
+index f2508cd..bc8c4f0 100644
+--- a/GLideN64/src/Graphics/OpenGLContext/opengl_ColorBufferReaderWithPixelBuffer.h
++++ b/GLideN64/src/Graphics/OpenGLContext/opengl_ColorBufferReaderWithPixelBuffer.h
+@@ -25,6 +25,7 @@ private:
+ 	static const int _maxPBO = 3;
+ 	GLuint m_PBO[_maxPBO];
+ 	u32 m_curIndex;
++	bool m_filled[_maxPBO] = {};
+ };
+ 
+ }
+diff --git a/GLideN64/src/Graphics/OpenGLContext/opengl_ContextImpl.cpp b/GLideN64/src/Graphics/OpenGLContext/opengl_ContextImpl.cpp
+index 0d80351..bff5a5c 100644
+--- a/GLideN64/src/Graphics/OpenGLContext/opengl_ContextImpl.cpp
++++ b/GLideN64/src/Graphics/OpenGLContext/opengl_ContextImpl.cpp
+@@ -186,9 +186,9 @@ void ContextImpl::clearColorBuffer(f32 _red, f32 _green, f32 _blue, f32 _alpha)
+ 		m_cachedFunctions->getCachedClearColor()->setClearColor(_red, _green, _blue, _alpha);
+ 		glClear(GL_COLOR_BUFFER_BIT);
+ 	} else {
+-#if defined(OS_ANDROID)
++#if defined(OS_ANDROID) || defined(__SWITCH2__)
+ 		// Using the GLES3 paths causes some background garbage where the Overscan is
+-		// TODO: Investigate this
++		// (seen on Android, and on Switch 2's Zink/NVK as magenta strips at the borders)
+ 		m_cachedFunctions->getCachedClearColor()->setClearColor(_red, _green, _blue, _alpha);
+ 		glClear(GL_COLOR_BUFFER_BIT);
+ #else
+diff --git a/GLideN64/src/Graphics/OpenGLContext/opengl_UnbufferedDrawer.cpp b/GLideN64/src/Graphics/OpenGLContext/opengl_UnbufferedDrawer.cpp
+index 0737b9e..11c3712 100644
+--- a/GLideN64/src/Graphics/OpenGLContext/opengl_UnbufferedDrawer.cpp
++++ b/GLideN64/src/Graphics/OpenGLContext/opengl_UnbufferedDrawer.cpp
+@@ -132,7 +132,13 @@ void UnbufferedDrawer::drawRects(const graphics::Context::DrawRectParameters & _
+ 			glVertexAttribPointer(rectAttrib::position, 4, GL_FLOAT, GL_FALSE, sizeof(RectVertex), ptr);
+ 	}
+ 
+-	if (_params.texrect && _params.combiner->usesTile(0)) {
++	// The accurate texture path passes a single coordinate set (aTexCoord0)
++	// to the texture engines of both tiles, so it is needed whenever either
++	// tile is used, not only tile 0. Without it, a rect that samples only
++	// tile 1 reads the attribute's default (0,0) and collapses to one texel.
++	const bool usesTexCoord0 = _params.combiner->usesTile(0) ||
++		(config.generalEmulation.enableInaccurateTextureCoordinates == 0u && _params.combiner->usesTile(1));
++	if (_params.texrect && usesTexCoord0) {
+ 		m_cachedAttribArray->enableVertexAttribArray(rectAttrib::texcoord0, true);
+ 		const void * ptr = &_params.vertices->s0;
+ 		if (_updateAttribPointer(rectAttrib::texcoord0, ptr))
+diff --git a/libretro-common/glsm/glsm.c b/libretro-common/glsm/glsm.c
+index b3e8c60..0b5f014 100644
+--- a/libretro-common/glsm/glsm.c
++++ b/libretro-common/glsm/glsm.c
+@@ -268,6 +268,18 @@ static struct gl_cached_state gl_state;
+ 
+ static bool copy_image_support = 0;
+ static struct gl_program_uniforms program_uniforms[MAX_UNIFORMS][MAX_UNIFORMS];
++/* The cache is indexed by GL program name and uniform location with no bounds
++ * check. Program names share one counter with shaders and grow past
++ * MAX_UNIFORMS once a core has built a few hundred programs (GLideN64 does),
++ * and a location of -1 (uniform not found) indexes before the row. Either case
++ * read and wrote outside the array. Out-of-range programs or locations now
++ * bypass the cache and always reach GL. */
++static struct gl_program_uniforms glsm_uniform_scratch;
++static inline bool glsm_uniform_cacheable(GLint location)
++{
++   return gl_state.program < MAX_UNIFORMS && location >= 0 && location < MAX_UNIFORMS;
++}
++#define GLSM_UNIFORM_CACHE(location) (*(glsm_uniform_cacheable(location) ? &program_uniforms[gl_state.program][location] : &glsm_uniform_scratch))
+ static struct gl_framebuffers* framebuffers[MAX_FRAMEBUFFERS];
+ 
+ static GLenum active_texture;
+@@ -1666,9 +1678,8 @@ GLuint rglCreateProgram(void)
+    log_cb(RETRO_LOG_INFO, "glCreateProgram.\n");
+ #endif
+    GLuint temp = glCreateProgram();
+-   int i;
+-   for (i = 0; i < MAX_UNIFORMS; ++i)
+-      memset(&program_uniforms[temp][i], 0, sizeof(struct gl_program_uniforms));
++   if (temp < MAX_UNIFORMS)
++      memset(program_uniforms[temp], 0, sizeof(program_uniforms[temp]));
+    return temp;
+ }
+ 
+@@ -1965,9 +1976,9 @@ void rglUniform1f(GLint location, GLfloat v0)
+ #ifdef GLSM_DEBUG
+    log_cb(RETRO_LOG_INFO, "glUniform1f.\n");
+ #endif
+-   if (program_uniforms[gl_state.program][location].uniform1f != v0) {
++   if (!glsm_uniform_cacheable(location) || GLSM_UNIFORM_CACHE(location).uniform1f != v0) {
+       glUniform1f(location, v0);
+-      program_uniforms[gl_state.program][location].uniform1f = v0;
++      GLSM_UNIFORM_CACHE(location).uniform1f = v0;
+    }
+ }
+ 
+@@ -1982,9 +1993,9 @@ void rglUniform1fv(GLint location,  GLsizei count,  const GLfloat *value)
+ #ifdef GLSM_DEBUG
+    log_cb(RETRO_LOG_INFO, "glUniform1fv.\n");
+ #endif
+-   if (program_uniforms[gl_state.program][location].uniform1f != value[0]) {
++   if (!glsm_uniform_cacheable(location) || GLSM_UNIFORM_CACHE(location).uniform1f != value[0]) {
+       glUniform1fv(location, count, value);
+-      program_uniforms[gl_state.program][location].uniform1f = value[0];
++      GLSM_UNIFORM_CACHE(location).uniform1f = value[0];
+    }
+ }
+ 
+@@ -1999,9 +2010,9 @@ void rglUniform1iv(GLint location,  GLsizei count,  const GLint *value)
+ #ifdef GLSM_DEBUG
+    log_cb(RETRO_LOG_INFO, "glUniform1iv.\n");
+ #endif
+-   if (program_uniforms[gl_state.program][location].uniform1i != value[0]) {
++   if (!glsm_uniform_cacheable(location) || GLSM_UNIFORM_CACHE(location).uniform1i != value[0]) {
+       glUniform1iv(location, count, value);
+-      program_uniforms[gl_state.program][location].uniform1i = value[0];
++      GLSM_UNIFORM_CACHE(location).uniform1i = value[0];
+    }
+ }
+ 
+@@ -2090,9 +2101,9 @@ void rglUniform1i(GLint location, GLint v0)
+ #ifdef GLSM_DEBUG
+    log_cb(RETRO_LOG_INFO, "glUniform1i.\n");
+ #endif
+-   if (program_uniforms[gl_state.program][location].uniform1i != v0) {
++   if (!glsm_uniform_cacheable(location) || GLSM_UNIFORM_CACHE(location).uniform1i != v0) {
+       glUniform1i(location, v0);
+-      program_uniforms[gl_state.program][location].uniform1i = v0;
++      GLSM_UNIFORM_CACHE(location).uniform1i = v0;
+    }
+ }
+ 
+@@ -2107,10 +2118,10 @@ void rglUniform2f(GLint location, GLfloat v0, GLfloat v1)
+ #ifdef GLSM_DEBUG
+    log_cb(RETRO_LOG_INFO, "glUniform2f.\n");
+ #endif
+-   if (program_uniforms[gl_state.program][location].uniform2f[0] != v0 || program_uniforms[gl_state.program][location].uniform2f[1] != v1) {
++   if (!glsm_uniform_cacheable(location) || GLSM_UNIFORM_CACHE(location).uniform2f[0] != v0 || GLSM_UNIFORM_CACHE(location).uniform2f[1] != v1) {
+       glUniform2f(location, v0, v1);
+-      program_uniforms[gl_state.program][location].uniform2f[0] = v0;
+-      program_uniforms[gl_state.program][location].uniform2f[1] = v1;
++      GLSM_UNIFORM_CACHE(location).uniform2f[0] = v0;
++      GLSM_UNIFORM_CACHE(location).uniform2f[1] = v1;
+    }
+ }
+ 
+@@ -2125,10 +2136,10 @@ void rglUniform2i(GLint location, GLint v0, GLint v1)
+ #ifdef GLSM_DEBUG
+    log_cb(RETRO_LOG_INFO, "glUniform2i.\n");
+ #endif
+-   if (program_uniforms[gl_state.program][location].uniform2i[0] != v0 || program_uniforms[gl_state.program][location].uniform2i[1] != v1) {
++   if (!glsm_uniform_cacheable(location) || GLSM_UNIFORM_CACHE(location).uniform2i[0] != v0 || GLSM_UNIFORM_CACHE(location).uniform2i[1] != v1) {
+       glUniform2i(location, v0, v1);
+-      program_uniforms[gl_state.program][location].uniform2i[0] = v0;
+-      program_uniforms[gl_state.program][location].uniform2i[1] = v1;
++      GLSM_UNIFORM_CACHE(location).uniform2i[0] = v0;
++      GLSM_UNIFORM_CACHE(location).uniform2i[1] = v1;
+    }
+ }
+ 
+@@ -2143,10 +2154,10 @@ void rglUniform2fv(GLint location, GLsizei count, const GLfloat *value)
+ #ifdef GLSM_DEBUG
+    log_cb(RETRO_LOG_INFO, "glUniform2fv.\n");
+ #endif
+-   if (program_uniforms[gl_state.program][location].uniform2f[0] != value[0] || program_uniforms[gl_state.program][location].uniform2f[1] != value[1]) {
++   if (!glsm_uniform_cacheable(location) || GLSM_UNIFORM_CACHE(location).uniform2f[0] != value[0] || GLSM_UNIFORM_CACHE(location).uniform2f[1] != value[1]) {
+       glUniform2fv(location, count, value);
+-      program_uniforms[gl_state.program][location].uniform2f[0] = value[0];
+-      program_uniforms[gl_state.program][location].uniform2f[1] = value[1];
++      GLSM_UNIFORM_CACHE(location).uniform2f[0] = value[0];
++      GLSM_UNIFORM_CACHE(location).uniform2f[1] = value[1];
+    }
+ }
+ 
+@@ -2161,11 +2172,11 @@ void rglUniform3f(GLint location, GLfloat v0, GLfloat v1, GLfloat v2)
+ #ifdef GLSM_DEBUG
+    log_cb(RETRO_LOG_INFO, "glUniform3f.\n");
+ #endif
+-   if (program_uniforms[gl_state.program][location].uniform3f[0] != v0 || program_uniforms[gl_state.program][location].uniform3f[1] != v1 || program_uniforms[gl_state.program][location].uniform3f[2] != v2) {
++   if (!glsm_uniform_cacheable(location) || GLSM_UNIFORM_CACHE(location).uniform3f[0] != v0 || GLSM_UNIFORM_CACHE(location).uniform3f[1] != v1 || GLSM_UNIFORM_CACHE(location).uniform3f[2] != v2) {
+       glUniform3f(location, v0, v1, v2);
+-      program_uniforms[gl_state.program][location].uniform3f[0] = v0;
+-      program_uniforms[gl_state.program][location].uniform3f[1] = v1;
+-      program_uniforms[gl_state.program][location].uniform3f[2] = v2;
++      GLSM_UNIFORM_CACHE(location).uniform3f[0] = v0;
++      GLSM_UNIFORM_CACHE(location).uniform3f[1] = v1;
++      GLSM_UNIFORM_CACHE(location).uniform3f[2] = v2;
+    }
+ }
+ 
+@@ -2180,11 +2191,11 @@ void rglUniform3fv(GLint location, GLsizei count, const GLfloat *value)
+ #ifdef GLSM_DEBUG
+    log_cb(RETRO_LOG_INFO, "glUniform3fv.\n");
+ #endif
+-   if (program_uniforms[gl_state.program][location].uniform3f[0] != value[0] || program_uniforms[gl_state.program][location].uniform3f[1] != value[1] || program_uniforms[gl_state.program][location].uniform3f[2] != value[2]) {
++   if (!glsm_uniform_cacheable(location) || GLSM_UNIFORM_CACHE(location).uniform3f[0] != value[0] || GLSM_UNIFORM_CACHE(location).uniform3f[1] != value[1] || GLSM_UNIFORM_CACHE(location).uniform3f[2] != value[2]) {
+       glUniform3fv(location, count, value);
+-      program_uniforms[gl_state.program][location].uniform3f[0] = value[0];
+-      program_uniforms[gl_state.program][location].uniform3f[1] = value[1];
+-      program_uniforms[gl_state.program][location].uniform3f[2] = value[2];
++      GLSM_UNIFORM_CACHE(location).uniform3f[0] = value[0];
++      GLSM_UNIFORM_CACHE(location).uniform3f[1] = value[1];
++      GLSM_UNIFORM_CACHE(location).uniform3f[2] = value[2];
+    }
+ }
+ 
+@@ -2199,12 +2210,12 @@ void rglUniform4i(GLint location, GLint v0, GLint v1, GLint v2, GLint v3)
+ #ifdef GLSM_DEBUG
+    log_cb(RETRO_LOG_INFO, "glUniform4i.\n");
+ #endif
+-   if (program_uniforms[gl_state.program][location].uniform4i[0] != v0 || program_uniforms[gl_state.program][location].uniform4i[1] != v1 || program_uniforms[gl_state.program][location].uniform4i[2] != v2 || program_uniforms[gl_state.program][location].uniform4i[3] != v3) {
++   if (!glsm_uniform_cacheable(location) || GLSM_UNIFORM_CACHE(location).uniform4i[0] != v0 || GLSM_UNIFORM_CACHE(location).uniform4i[1] != v1 || GLSM_UNIFORM_CACHE(location).uniform4i[2] != v2 || GLSM_UNIFORM_CACHE(location).uniform4i[3] != v3) {
+       glUniform4i(location, v0, v1, v2, v3);
+-      program_uniforms[gl_state.program][location].uniform4i[0] = v0;
+-      program_uniforms[gl_state.program][location].uniform4i[1] = v1;
+-      program_uniforms[gl_state.program][location].uniform4i[2] = v2;
+-      program_uniforms[gl_state.program][location].uniform4i[3] = v3;
++      GLSM_UNIFORM_CACHE(location).uniform4i[0] = v0;
++      GLSM_UNIFORM_CACHE(location).uniform4i[1] = v1;
++      GLSM_UNIFORM_CACHE(location).uniform4i[2] = v2;
++      GLSM_UNIFORM_CACHE(location).uniform4i[3] = v3;
+    }
+ }
+ 
+@@ -2219,12 +2230,12 @@ void rglUniform4f(GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3
+ #ifdef GLSM_DEBUG
+    log_cb(RETRO_LOG_INFO, "glUniform4f.\n");
+ #endif
+-   if (program_uniforms[gl_state.program][location].uniform4f[0] != v0 || program_uniforms[gl_state.program][location].uniform4f[1] != v1 || program_uniforms[gl_state.program][location].uniform4f[2] != v2 || program_uniforms[gl_state.program][location].uniform4f[3] != v3) {
++   if (!glsm_uniform_cacheable(location) || GLSM_UNIFORM_CACHE(location).uniform4f[0] != v0 || GLSM_UNIFORM_CACHE(location).uniform4f[1] != v1 || GLSM_UNIFORM_CACHE(location).uniform4f[2] != v2 || GLSM_UNIFORM_CACHE(location).uniform4f[3] != v3) {
+       glUniform4f(location, v0, v1, v2, v3);
+-      program_uniforms[gl_state.program][location].uniform4f[0] = v0;
+-      program_uniforms[gl_state.program][location].uniform4f[1] = v1;
+-      program_uniforms[gl_state.program][location].uniform4f[2] = v2;
+-      program_uniforms[gl_state.program][location].uniform4f[3] = v3;
++      GLSM_UNIFORM_CACHE(location).uniform4f[0] = v0;
++      GLSM_UNIFORM_CACHE(location).uniform4f[1] = v1;
++      GLSM_UNIFORM_CACHE(location).uniform4f[2] = v2;
++      GLSM_UNIFORM_CACHE(location).uniform4f[3] = v3;
+    }
+ }
+ 
+@@ -2239,12 +2250,12 @@ void rglUniform4fv(GLint location, GLsizei count, const GLfloat *value)
+ #ifdef GLSM_DEBUG
+    log_cb(RETRO_LOG_INFO, "glUniform4fv.\n");
+ #endif
+-   if (program_uniforms[gl_state.program][location].uniform4f[0] != value[0] || program_uniforms[gl_state.program][location].uniform4f[1] != value[1] || program_uniforms[gl_state.program][location].uniform4f[2] != value[2] || program_uniforms[gl_state.program][location].uniform4f[3] != value[3]) {
++   if (!glsm_uniform_cacheable(location) || GLSM_UNIFORM_CACHE(location).uniform4f[0] != value[0] || GLSM_UNIFORM_CACHE(location).uniform4f[1] != value[1] || GLSM_UNIFORM_CACHE(location).uniform4f[2] != value[2] || GLSM_UNIFORM_CACHE(location).uniform4f[3] != value[3]) {
+       glUniform4fv(location, count, value);
+-      program_uniforms[gl_state.program][location].uniform4f[0] = value[0];
+-      program_uniforms[gl_state.program][location].uniform4f[1] = value[1];
+-      program_uniforms[gl_state.program][location].uniform4f[2] = value[2];
+-      program_uniforms[gl_state.program][location].uniform4f[3] = value[3];
++      GLSM_UNIFORM_CACHE(location).uniform4f[0] = value[0];
++      GLSM_UNIFORM_CACHE(location).uniform4f[1] = value[1];
++      GLSM_UNIFORM_CACHE(location).uniform4f[2] = value[2];
++      GLSM_UNIFORM_CACHE(location).uniform4f[3] = value[3];
+    }
+ }
+ 

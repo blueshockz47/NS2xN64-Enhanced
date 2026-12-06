@@ -1,6 +1,6 @@
 # NS2xN64 Enhanced
 
-A Nintendo 64 frontend for **Nintendo Switch 2**, with the SwitchNest Liquid Glass library and a pinned Mupen64Plus-Next core. This is the **v0.1.3 Menu & NAS Test** build, not a stable release.
+A Nintendo 64 frontend for **Nintendo Switch 2**, with the SwitchNest Liquid Glass library and a pinned Mupen64Plus-Next core. This is the **v0.1.4 JIT & Rendering Test** build, not a stable release.
 
 ## Install
 
@@ -34,12 +34,16 @@ Press **Y** in the library, then **R** for **NAS / SMB**. Enter the NAS IPv4 add
 
 ## Default playback profile
 
-The Prism 64 KaiHEN tile is bundled. Games keep 4:3 and present at 640×480, with GLideN64 at 1× native internal resolution, HLE RSP, and cached interpreter. Framebuffer emulation and upstream per-game fixes remain enabled. Extra antialiasing and high-resolution texture packs are off. Press **Y → Game display** to choose:
+The Prism 64 KaiHEN tile is bundled. Games keep 4:3 and present at 640×480, with GLideN64 at 1× native internal resolution, HLE RSP, and Auto JIT with a cached-interpreter fallback. Framebuffer emulation and upstream per-game fixes remain enabled. Extra antialiasing and high-resolution texture packs are off. Press **Y → Game display** to choose:
 - **Original 4:3** (first-launch default): 640×480 game output, native scale.
 - **Performance**: 320×240 game output with the original 4:3 aspect ratio, for games that struggle at higher resolutions.
 - **Full Screen 2×**: 1280×960 game output at 2× native rendering. Stretches to fill the display without changing game logic.
 
-The display setting applies on the next launch. The game loop can run a second core step after a brief delay without adding a second on-screen draw. The pause menu reports **emulation pace**, not distinct game frames: a game that originally draws at 20 or 30 FPS can be at full speed. This build does not force any title to 60 FPS. Menu text uses device-pixel font rasterization and alignment. The defaults follow [Libretro's Mupen64Plus-Next documentation](https://docs.libretro.com/library/mupen64plus/) and were cross-checked against the pinned option implementation.
+The display setting applies on the next launch. Under **Y → Display → CPU engine**, **Auto JIT** uses the ARM64 recompiler only after the arena and range publication are accepted by the installed kaiHEN loader. **Safe interpreter** disables JIT on the next game launch. Pause with **−** to see which engine is active. No firmware or loader changes are made by this build.
+
+The renderer now supplies the texture coordinates missing from some GLideN64 tiles, guards its shader uniform cache, and skips reading unfilled asynchronous color buffers on Switch 2. Mario Kart 64's detected cartridge header enables its upstream native-resolution 2D and texture-bounds fixes. It does not force a frame-rate patch or disable framebuffer effects. For a first hardware comparison, start at **Performance**, open the Mario Kart 64 main menu and character selection, then race for 30 seconds. Pause and note the CPU engine and emulation pace. Test the same scene with Safe interpreter only if you need to isolate JIT behavior.
+
+ The game loop can run a second core step after a brief delay without adding a second on-screen draw. The pause menu reports **emulation pace**, not distinct game frames: a game that originally draws at 20 or 30 FPS can be at full speed. This build does not force any title to 60 FPS. Menu text uses device-pixel font rasterization and alignment. The defaults follow [Libretro's Mupen64Plus-Next documentation](https://docs.libretro.com/library/mupen64plus/) and were cross-checked against the pinned option implementation.
 
 Core audio is 44.1 kHz stereo. The app preserves the core's PAL/NTSC rate and resamples to the console's reported rate (normally 48 kHz). Six 512-frame blocks are primed before playback (64 ms at 48 kHz); eight output slots cap the queued audio. The larger buffer is intended to absorb brief stalls, not to increase game speed. Simulated buffering and diagnostic playback passed computer tests; audible output and game speed still need Switch 2 hardware testing.
 
@@ -47,13 +51,14 @@ Core audio is 44.1 kHz stereo. The app preserves the core's PAL/NTSC rate and re
 
 Native Ounce SDK build passed. On Linux, the real core rendered **180 video frames and emitted 131,088 stereo audio frames per run**, across three consecutive open/close cycles for each of the three display modes using the original diagnostic ROM. ROM byte order, bounded audio buffering, and authenticated signed SMB2 listing/read and byte-exact SD copying passed computer tests. Try first with the diagnostic cartridge on SD and NAS, then play an owned game for a few minutes. The test cartridge shows color bars and emits a tone; use low volume.
 
-The cached interpreter does not use a dynamic recompiler. Real-game performance, compatibility, controls, display timing and audible playback are **not yet verified on a Switch 2**. This build does not claim full speed or glitch-free audio across the library. One controller, cartridge saves, no save states, no commercial ROMs, and no BIOS downloads.
+The ARM64 JIT build links successfully; its console execution, rendering in commercial games, performance and audible playback are **not yet verified on Switch 2 hardware**. This build does not claim full speed or glitch-free audio across the library. One controller, cartridge saves, no save states, no commercial ROMs, and no BIOS downloads.
 
 ## Build and credits
 
 Run `bash tools/build.sh` with devkitA64, the Ounce Switch 2 SDK, and their Switch/Switch 2 portlibs installed. `DEVKITPRO` defaults to `/opt/devkitpro`. The output is `dist/NS2xN64.nro`. Run `bash tools/test.sh` for ROM/SMB parser and audio unit tests. See [DEVELOPMENT.md](DEVELOPMENT.md) for diagnostic/SMB testing.
 
 - [Mupen64Plus-Next](https://github.com/libretro/mupen64plus-libretro-nx), including GLideN64, for emulation and rendering.
+- Selected rendering and ARM64 JIT changes adapted from [RetroArch for Switch 2 core patch](https://github.com/NerdsMcGee/retroarch-s2/blob/424b87a773a5e6122903302d84abe5f22fe03cd2/switch2/patches/libretro-mupen64plus_next.patch), with project-specific lifecycle checks.
 - [libsmb2](https://github.com/sahlberg/libsmb2) for signed network reads.
 - Open Sans is an unmodified font asset with its own license under `assets/fonts/`.
 - NS2xN64 frontend is GPL-2.0-or-later; bundled components retain their original licenses. Not affiliated with Nintendo.

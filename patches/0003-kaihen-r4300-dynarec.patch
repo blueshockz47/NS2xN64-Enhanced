@@ -1,0 +1,202 @@
+diff --git a/mupen64plus-core/src/device/r4300/new_dynarec/arm64/assem_arm64.c b/mupen64plus-core/src/device/r4300/new_dynarec/arm64/assem_arm64.c
+index 98dea54..3c0b6eb 100644
+--- a/mupen64plus-core/src/device/r4300/new_dynarec/arm64/assem_arm64.c
++++ b/mupen64plus-core/src/device/r4300/new_dynarec/arm64/assem_arm64.c
+@@ -261,8 +261,80 @@ static uintptr_t jump_table_symbols[] = {
+   (intptr_t)breakpoint
+ };
+ 
++#if defined(__SWITCH2__)
++extern Jit sw2_n64_jit;
++extern int sw2_n64_jit_ready;
++
++/* Link patches (add_pointer) are not needed for correctness: until the patched
++   branch is published the executable view still jumps to the linker stub, which
++   resolves the same target again. So their publishes (one IPC to RO, ~45 us
++   each) wait here and go out together with the next required publish, at the
++   end of the frame, or when a site traps again or the list is full. */
++#define SW2_LAZY_MAX 16
++static uintptr_t sw2_lazy_site[SW2_LAZY_MAX]; /* rx address of each patched branch */
++static int sw2_lazy_n;
++
++static size_t sw2_lazy_take(KaihenJitRange *r, size_t n, uintptr_t rx)
++{
++    /* appends the pending sites as whole 64-byte lines, empties the list */
++    for (int i = 0; i < sw2_lazy_n; i++) {
++        uintptr_t s = sw2_lazy_site[i] & ~(uintptr_t)63;
++        r[n].offset = (u64)(s - rx); r[n].size = 64; n++;
++    }
++    sw2_lazy_n = 0;
++    return n;
++}
++
++static void cache_flush(char* start, char* end);
++
++/* publish whatever link patches are waiting (end of frame, list full, re-trap) */
++void sw2_n64_flush_links(void)
++{
++    if (!sw2_lazy_n || !sw2_n64_jit_ready) return;
++    uintptr_t rx = (uintptr_t)jitGetRxAddr(&sw2_n64_jit);
++    KaihenJitRange r[SW2_LAZY_MAX];
++    size_t n = sw2_lazy_take(r, 0, rx);
++    if (R_FAILED(kaihenJitPublishRanges(&sw2_n64_jit, r, n)))
++        abort();
++}
++
++static void sw2_lazy_add(uintptr_t site_rx)
++{
++    if (sw2_lazy_n == SW2_LAZY_MAX)
++        sw2_n64_flush_links();
++    sw2_lazy_site[sw2_lazy_n++] = site_rx;
++}
++
++/* is this branch (rx address) patched in the staging view but not yet published? */
++static int sw2_lazy_pending(uintptr_t site_rx)
++{
++    for (int i = 0; i < sw2_lazy_n; i++)
++        if (sw2_lazy_site[i] == site_rx) return 1;
++    return 0;
++}
++#endif
+ static void cache_flush(char* start, char* end)
+ {
++#if defined(__SWITCH2__)
++    if (sw2_n64_jit_ready) {
++        uintptr_t rx = (uintptr_t)jitGetRxAddr(&sw2_n64_jit);
++        uintptr_t s = (uintptr_t)start, e = (uintptr_t)end;
++        /* whole 64-byte lines, as cache maintenance covers: do_clear_cache
++           passes page + 4095, which a byte-exact publish cuts one byte short */
++        s &= ~(uintptr_t)63;
++        e = (e + 63) & ~(uintptr_t)63;
++        if (s < rx) s = rx;
++        if (e > rx + sw2_n64_jit.size) e = rx + sw2_n64_jit.size;
++        if (e <= s) return;
++        KaihenJitRange r[1 + SW2_LAZY_MAX];
++        size_t n = 0;
++        r[n].offset = (u64)(s - rx); r[n].size = (u64)(e - s); n++;
++        n = sw2_lazy_take(r, n, rx); /* link patches waiting: same request */
++        if (R_FAILED(kaihenJitPublishRanges(&sw2_n64_jit, r, n)))
++            abort();
++        return;
++    }
++#endif
+ #ifndef WIN32
+     // Don't rely on GCC's __clear_cache implementation, as it caches
+     // icache/dcache cache line sizes, that can vary between cores on
+@@ -345,6 +417,12 @@ static void *add_pointer(void *src, void* addr)
+   assert((ptr2[2]&0x9f000000)==0x10000000); //adr
+   set_jump_target((intptr_t)src,(intptr_t)addr);
+   intptr_t ptr_rx=((intptr_t)ptr-(intptr_t)base_addr)+(intptr_t)base_addr_rx;
++#if defined(__SWITCH2__)
++  if (sw2_n64_jit_ready) {
++    sw2_lazy_add((uintptr_t)ptr_rx);
++    return ptr2;
++  }
++#endif
+   cache_flush((void*)ptr_rx, (void*)(ptr_rx+4));
+   return ptr2;
+ }
+@@ -4666,5 +4744,9 @@ static void arch_init(void) {
+     ptr3+=2;
+   }
+ 
++#if defined(__SWITCH2__)
++  cache_flush((char *)base_addr_rx+(1<<TARGET_SIZE_2)-JUMP_TABLE_SIZE,(char *)base_addr_rx+(1<<TARGET_SIZE_2));
++#else
+   __clear_cache((char *)base_addr+(1<<TARGET_SIZE_2)-JUMP_TABLE_SIZE,(char *)base_addr+(1<<TARGET_SIZE_2));
++#endif
+ }
+diff --git a/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c b/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
+index 1e8f261..087bdd6 100644
+--- a/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
++++ b/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
+@@ -56,7 +56,14 @@
+ #include "device/rcp/rsp/rsp_core.h"
+ 
+ #if !defined(WIN32)
+-#ifndef HAVE_LIBNX
++#if defined(__SWITCH2__)
++#include <switch.h>
++#include <kaihen.h>
++/* Switch 2: code is written to the staging (rw) view and made runnable by
++   publishing it to the rx view; see cache_flush() in arm64/assem_arm64.c */
++Jit sw2_n64_jit;
++int sw2_n64_jit_ready;
++#elif !defined(HAVE_LIBNX)
+ #include <sys/mman.h>
+ #else
+ #include "../../../../../switch/mman.h"
+@@ -2613,6 +2620,12 @@ void *dynamic_linker(void * src, u_int vaddr)
+ #if NEW_DYNAREC == NEW_DYNAREC_ARM64
+     //TODO: Avoid disabling link between blocks for conditional branches
+     int *ptr=(int*)src_rw;
++#if defined(__SWITCH2__)
++    if(sw2_lazy_pending((uintptr_t)src)) {
++      /* already patched in the staging view, only not published: do it now */
++      sw2_n64_flush_links();
++    } else
++#endif
+     if((*ptr&0xfc000000)==0x14000000) { //b
+       add_link(vaddr, add_pointer(src_rw,head->addr));
+     }
+@@ -2671,6 +2684,12 @@ void *dynamic_linker_ds(void * src, u_int vaddr)
+ #if NEW_DYNAREC == NEW_DYNAREC_ARM64
+     //TODO: Avoid disabling link between blocks for conditional branches
+     int *ptr=(int*)src_rw;
++#if defined(__SWITCH2__)
++    if(sw2_lazy_pending((uintptr_t)src)) {
++      /* already patched in the staging view, only not published: do it now */
++      sw2_n64_flush_links();
++    } else
++#endif
+     if((*ptr&0xfc000000)==0x14000000) { //b
+       add_link(vaddr, add_pointer(src_rw,head->addr));
+     }
+@@ -8703,7 +8722,7 @@ static void pagespan_ds(void)
+ }
+ 
+ /**** Recompiler ****/
+-#ifdef HAVE_LIBNX
++#if defined(HAVE_LIBNX) && !defined(__SWITCH2__)
+ ALIGN(4096, char jit_memory[33554432]) __attribute__((section(".text")));
+ #endif
+ void new_dynarec_init(void)
+@@ -8730,7 +8749,14 @@ void new_dynarec_init(void)
+ #endif
+ 
+ #if CACHE_ADDR==DOUBLE_CACHE_ADDR
+-#ifdef HAVE_LIBNX
++#if defined(__SWITCH2__)
++  if (R_FAILED(jitCreate(&sw2_n64_jit, 1<<TARGET_SIZE_2))) abort();
++  if (sw2_n64_jit.is_executable)
++    jitTransitionToWritable(&sw2_n64_jit);
++  base_addr = jitGetRwAddr(&sw2_n64_jit);
++  base_addr_rx = jitGetRxAddr(&sw2_n64_jit);
++  sw2_n64_jit_ready = 1;
++#elif defined(HAVE_LIBNX)
+   base_addr = mmap((u_char *)jit_memory, 1<<TARGET_SIZE_2, 0,0,0,0);
+   base_addr_rx = (void*)jit_memory;
+ #else
+@@ -8810,7 +8836,11 @@ void new_dynarec_init(void)
+   // Copy this into local area so we don't have to put it in every literal pool
+   g_dev.r4300.new_dynarec_hot_state.invc_ptr=g_dev.r4300.cached_interp.invalid_code;
+ #endif
+-#ifdef HAVE_LIBNX
++#if defined(__SWITCH2__)
++  /* Blocks end at a jal, as on other platforms: compiling past it made
++     blocks whose compile took up to 17 ms */
++  stop_after_jal=1;
++#elif defined(HAVE_LIBNX)
+   stop_after_jal=0;
+ #else
+   stop_after_jal=1;
+@@ -8842,6 +8872,9 @@ void new_dynarec_cleanup(void)
+ #if !defined(RECOMP_DBG)
+   #if defined(WIN32)
+     VirtualFree(base_addr, 0, MEM_RELEASE);
++  #elif defined(__SWITCH2__)
++    sw2_n64_jit_ready = 0;
++    jitClose(&sw2_n64_jit);
+   #elif NEW_DYNAREC == NEW_DYNAREC_ARM64 && CACHE_ADDR!=FIXED_CACHE_ADDR
+     if (munmap (base_addr_rx, 1<<TARGET_SIZE_2) < 0) {DebugMessage(M64MSG_ERROR, "munmap() failed");}
+   #else

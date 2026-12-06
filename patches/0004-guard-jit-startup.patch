@@ -1,0 +1,89 @@
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -2054,6 +2054,9 @@
+     retro_savestate_complete = false;
+ }
+ 
++#if defined(__SWITCH2__) && defined(NEW_DYNAREC)
++extern void sw2_n64_flush_links(void);
++#endif
+ void retro_run (void)
+ {
+     libretro_swap_buffer = false;
+@@ -2115,6 +2118,9 @@
+ void retro_reset (void)
+ {
+     CoreDoCommand(M64CMD_RESET, 0, (void*)0);
++#if defined(__SWITCH2__) && defined(NEW_DYNAREC)
++    sw2_n64_flush_links();
++#endif
+ }
+ 
+ void *retro_get_memory_data(unsigned type)
+--- a/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
++++ b/mupen64plus-core/src/device/r4300/new_dynarec/new_dynarec.c
+@@ -8721,6 +8721,43 @@
+   load_regs_bt(regs[0].regmap,regs[0].is32,regs[0].dirty,start+4);
+ }
+ 
++#if defined(__SWITCH2__)
++static bool sw2_n64_reserved;
++
++/* The frontend reserves the same arena used to run the core. Older loaders
++ * fall back before selecting dynarec, not inside the emulation coroutine. */
++int ns64_prepare_jit(void)
++{
++  KaihenJitRange range = {0, 64};
++  if (sw2_n64_reserved)
++    return 1;
++  if (R_FAILED(jitCreate(&sw2_n64_jit, 1 << TARGET_SIZE_2)))
++    return 0;
++  if (!jitGetRwAddr(&sw2_n64_jit) || !jitGetRxAddr(&sw2_n64_jit) ||
++      jitGetRwAddr(&sw2_n64_jit) == jitGetRxAddr(&sw2_n64_jit)) {
++    jitClose(&sw2_n64_jit);
++    return 0;
++  }
++  memset(jitGetRwAddr(&sw2_n64_jit), 0, range.size);
++  if (R_FAILED(kaihenJitPublishRanges(&sw2_n64_jit, &range, 1))) {
++    jitClose(&sw2_n64_jit);
++    return 0;
++  }
++  sw2_n64_reserved = true;
++  return 1;
++}
++
++void ns64_release_jit(void)
++{
++  sw2_lazy_n = 0;
++  sw2_n64_jit_ready = 0;
++  if (sw2_n64_reserved) {
++    jitClose(&sw2_n64_jit);
++    sw2_n64_reserved = false;
++  }
++}
++#endif
++
+ /**** Recompiler ****/
+ #if defined(HAVE_LIBNX) && !defined(__SWITCH2__)
+ ALIGN(4096, char jit_memory[33554432]) __attribute__((section(".text")));
+@@ -8750,9 +8787,7 @@
+ 
+ #if CACHE_ADDR==DOUBLE_CACHE_ADDR
+ #if defined(__SWITCH2__)
+-  if (R_FAILED(jitCreate(&sw2_n64_jit, 1<<TARGET_SIZE_2))) abort();
+-  if (sw2_n64_jit.is_executable)
+-    jitTransitionToWritable(&sw2_n64_jit);
++  if (!ns64_prepare_jit()) abort();
+   base_addr = jitGetRwAddr(&sw2_n64_jit);
+   base_addr_rx = jitGetRxAddr(&sw2_n64_jit);
+   sw2_n64_jit_ready = 1;
+@@ -8873,8 +8908,7 @@
+   #if defined(WIN32)
+     VirtualFree(base_addr, 0, MEM_RELEASE);
+   #elif defined(__SWITCH2__)
+-    sw2_n64_jit_ready = 0;
+-    jitClose(&sw2_n64_jit);
++    ns64_release_jit();
+   #elif NEW_DYNAREC == NEW_DYNAREC_ARM64 && CACHE_ADDR!=FIXED_CACHE_ADDR
+     if (munmap (base_addr_rx, 1<<TARGET_SIZE_2) < 0) {DebugMessage(M64MSG_ERROR, "munmap() failed");}
+   #else

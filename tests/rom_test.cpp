@@ -3,6 +3,14 @@
 #include <cassert>
 #include <cstdio>
 int main(){
+ uint8_t cart[4096]={0x80,0x37,0x12,0x40};
+ std::memcpy(cart+0x20,"MARIOKART64",11);
+ cart[0x3c]='K';cart[0x3d]='T';
+ assert(ns64::mario_kart(cart,sizeof cart));
+ assert(!ns64::mario_kart(cart,63));
+ cart[0x3d]='X';assert(!ns64::mario_kart(cart,sizeof cart));
+ cart[0x3d]='T';cart[0x2c]='X';assert(!ns64::mario_kart(cart,sizeof cart));
+
  uint8_t rom[4096]={0x80,0x37,0x12,0x40};rom[95]=0x23;
  const auto hash=ns64::game_id(rom,sizeof(rom));
  assert(ns64::format(rom,0)==ns64::Order::Invalid);
