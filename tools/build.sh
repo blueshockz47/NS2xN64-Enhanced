@@ -42,14 +42,31 @@ else
   cmake --build build/smb --parallel "$JOBS"
   cmake --install build/smb
 fi
+A=vendor/parallel-n64
+AP=c994dee138110a7386e3539d94222c14730a2a50
+# Preserve the pinned checkout and use a separate source directory for the
+# standalone build (the core otherwise expects the frontend's VFS ABI).
+pin "$A" https://github.com/libretro/parallel-n64.git "$AP"
+AM=build/parallel-native
+if ! test -f "$AM/.ns64-$AP"; then
+  test ! -e "$AM" || { echo "Remove old $AM before rebuilding this pinned core." >&2; exit 1; }
+  mkdir -p "$AM"
+  git -C "$A" archive "$AP" | tar -xf - -C "$AM"
+  git -C "$AM" apply "$PWD/patches/parallel-reentry.diff"
+  sed -i 's/^ifeq ($(STATIC_LINKING),1)$/ifeq ($(STATIC_LINKING),static-with-external-common)/' "$AM/Makefile.common"
+  touch "$AM/.ns64-$AP"
+fi
+make -C "$AM" -j"$JOBS" platform=libounce ARCH=aarch64 STATIC_LINKING=1 TARGET=parallel_n64_alt.elf parallel_n64_alt.elf
+python3 tools/isolate_alt.py aarch64-none-elf-gcc aarch64-none-elf-nm aarch64-none-elf-objcopy "$AM/parallel_n64_alt.elf" build/parallel-core.o
+
 cp assets/fonts/* build/romfs/
 aarch64-none-elf-g++ -std=gnu++17 -O2 -mcpu=cortex-a78c+crypto -mtp=soft -fPIE -ffunction-sections -fdata-sections -D__SWITCH__ -D__SWITCH2__ \
  -I"$NX/include" -I"$P2/include" -I"$P1/include" -I"$P1/include/freetype2" -I"$M/libretro-common/include" -I"$SMB/include" \
  -specs="$NX/switch.specs" -Wl,--gc-sections src/main.cpp src/render.cpp src/ns2_smb.cpp src/settings.cpp src/sd_copy.cpp \
  -L"$P2/lib" -L"$P1/lib" -L"$NX/lib" -L"$SMB/lib" -Wl,--start-group \
- "$M/mupen64plus_next_libretro_libnx.a" "$P2/lib/kaihen-jit.o" -lsmb2 -lfreetype -lharfbuzz -lpng16 -lbz2 -lz -lEGL -lGLESv2 -lglapi -ldrm_nouveau -lnx -lm -Wl,--end-group \
+ "$M/mupen64plus_next_libretro_libnx.a" build/parallel-core.o "$P2/lib/kaihen-jit.o" -lsmb2 -lfreetype -lharfbuzz -lpng16 -lbz2 -lz -lEGL -lGLESv2 -lglapi -ldrm_nouveau -lnx -lm -Wl,--end-group \
  -o build/NS2xN64.elf
-nacptool --create 'NS2xN64' 'SwitchNest' '0.1.4-Test' build/NS2xN64.nacp
+nacptool --create 'NS2xN64 Core Lab' 'SwitchNest' '0.1.5-Lab' build/NS2xN64.nacp
 icon=()
 if test -s assets/icon.jpg;then icon=(--icon=assets/icon.jpg);fi
 elf2nro build/NS2xN64.elf dist/NS2xN64.nro --nacp=build/NS2xN64.nacp --romfsdir=build/romfs "${icon[@]}"

@@ -151,6 +151,13 @@ static Glyph glyph(unsigned cp,int size,bool heavy){
  Glyph value{gx,gy,w,h,g->bitmap_top,g->bitmap_left,int(g->advance.x>>6)};
  gx+=w+1;row=std::max(row,h);glyphs.emplace(key,value);return value;
 }
+float key_width(int size,const std::string& ascii){
+ const float sy=std::max(1,fbh)/720.f;
+ const auto ppem=ns64::pixel_size(size,fbh);
+ float width=0;
+ for(unsigned char c:ascii)width+=glyph(c,ppem,size>=20).advance/sy;
+ return width;
+}
 void text(float x,float y,int size,unsigned c,const std::string& str,float max){
  const float sx=std::max(1,fbw)/1280.f,sy=std::max(1,fbh)/720.f;
  const auto ppem=ns64::pixel_size(size,fbh);

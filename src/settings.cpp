@@ -55,6 +55,10 @@ bool readAutoJit(const std::string& path){
  std::string data;return !readBounded(path,data)||data!="safe\n";
 }
 bool writeAutoJit(const std::string& path,bool enabled){return store(path,enabled?"auto\n":"safe\n");}
+bool readAltCore(const std::string& path){
+ std::string data;return readBounded(path,data)&&data=="parallel-lab\n";
+}
+bool writeAltCore(const std::string& path,bool enabled){return store(path,enabled?"parallel-lab\n":"mupen-next\n");}
 bool readSmb(const std::string& path,ns2smb::Config& out){
  std::string data;return readBounded(path,data)&&ns2smb::parse(data,out);
 }

@@ -9,6 +9,11 @@ int main(){
  char dir[]="/tmp/ns64-settings-XXXXXX";
  assert(mkdtemp(dir));
  const std::string p=std::string(dir)+"/smb.conf",d=std::string(dir)+"/display.mode";
+ const auto engine=std::string(dir)+"/core.mode";
+ assert(!ns64::readAltCore(engine));
+ assert(ns64::writeAltCore(engine,true)&&ns64::readAltCore(engine));
+ assert(ns64::writeAltCore(engine,false)&&!ns64::readAltCore(engine));
+ assert(unlink(engine.c_str())==0);
  const auto c=std::string(dir)+"/cpu.mode";
  assert(ns64::readAutoJit(c));
  assert(ns64::writeAutoJit(c,false)&&!ns64::readAutoJit(c));
