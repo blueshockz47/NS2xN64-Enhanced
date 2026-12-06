@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "audio_stream.h"
+#include "defaults.h"
 #include "ns2_smb.h"
 #include "render.h"
 #include "rom.h"
@@ -63,17 +64,7 @@ static bool env(unsigned cmd,void* arg){
  case RETRO_ENVIRONMENT_SET_GEOMETRY:av.geometry=*static_cast<retro_game_geometry*>(arg);return true;
  case RETRO_ENVIRONMENT_GET_VARIABLE:{
    auto& v=*static_cast<retro_variable*>(arg);v.value=nullptr;
-   std::string k=v.key?v.key:"";
-   const auto at=k.find('-');if(at==std::string::npos)return false;k=k.substr(at+1);
-   if(k=="cpucore")v.value="cached_interpreter";
-   else if(k=="rdp-plugin")v.value="gliden64";
-   else if(k=="rsp-plugin")v.value="hle";
-   else if(k=="aspect")v.value="4:3";
-   else if(k=="43screensize")v.value="640x480";
-   else if(k=="ThreadedRenderer"||k=="FXAA"||k=="EnableShadersStorage"||k=="txHiresEnable")v.value="False";
-   else if(k=="MultiSampling")v.value="0";
-   else if(k=="EnableFBEmulation"||k=="FrameDuping")v.value="True";
-   else if(k=="pak1")v.value="memory";
+   v.value=v.key?ns64::coreOption(v.key):nullptr;
    return v.value!=nullptr;
  }
  case RETRO_ENVIRONMENT_SET_HW_RENDER:{
@@ -108,7 +99,7 @@ static void audio_off(){
 #endif
 }
 static void audio_on(){
- pcm.start(static_cast<uint32_t>(av.timing.sample_rate),48000);
+ pcm.start(static_cast<uint32_t>(av.timing.sample_rate),ns64::outputAudioFallback);
 #ifdef __SWITCH__
  if(R_FAILED(audoutInitialize()))return;
  if(audoutGetChannelCount()!=2||audoutGetPcmFormat()!=PcmFormat_Int16||
@@ -185,12 +176,13 @@ static bool boot(std::vector<uint8_t>& rom,const std::string& name){
  if(!hw.context_reset){close_game();return false;}
  glBindFramebuffer(GL_FRAMEBUFFER,gfx::target());hw.context_reset();
  retro_get_system_av_info(&av);
- if(!std::isfinite(av.timing.fps)||av.timing.fps<40||av.timing.fps>70)av.timing.fps=60;
+ if(!std::isfinite(av.timing.fps)||av.timing.fps<40||av.timing.fps>70)av.timing.fps=ns64::fallbackFps;
  auto* d=static_cast<uint8_t*>(retro_get_memory_data(RETRO_MEMORY_SAVE_RAM));const auto n=retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
  if(d&&n&&n<=1024*1024){
    if(!load_save(save_name(),d,n))load_save(save_name()+".backup",d,n);
    savedKey=ns64::game_id(d,n);
  }
+ if(!std::isfinite(av.timing.sample_rate)||av.timing.sample_rate<8000||av.timing.sample_rate>192000)av.timing.sample_rate=ns64::coreAudioRate;
  coreFrames=audioFrames=0;current=name;audio_on();return true;
 }
 struct Queue {

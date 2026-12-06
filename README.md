@@ -1,6 +1,6 @@
 # NS2xN64 Enhanced
 
-A Nintendo 64 frontend for **Nintendo Switch 2**, with the SwitchNest Liquid Glass library and a pinned Mupen64Plus-Next core. This is the first **v0.1.0-Test** build, not a stable release.
+A Nintendo 64 frontend for **Nintendo Switch 2**, with the SwitchNest Liquid Glass library and a pinned Mupen64Plus-Next core. This is the first **v0.1.1-Test** build, not a stable release.
 
 ## Install
 
@@ -28,6 +28,12 @@ Copy `smb.conf.example` to `switch/NS2xN64/smb.conf` and fill it in. Use a dedic
 | ZL or ZR | N64 Z |
 | L3 + R3 | Pause / resume |
 | X while paused | Save cartridge data and return to the library |
+
+## Default playback profile
+
+The Prism 64 KaiHEN tile is bundled. Games keep 4:3 and present at 640×480, with GLideN64 at 1× native internal resolution, HLE RSP, and cached interpreter. Framebuffer emulation and upstream per-game fixes remain enabled. Extra antialiasing and high-resolution texture packs are off. GUI rendering is unchanged. The defaults follow [Libretro's Mupen64Plus-Next documentation](https://docs.libretro.com/library/mupen64plus/) and were cross-checked against the pinned option implementation.
+
+Core audio is 44.1 kHz stereo. The app preserves the core's PAL/NTSC rate and resamples to the console's reported rate (normally 48 kHz). Six 512-frame blocks are primed before playback (64 ms at 48 kHz); eight output slots cap the queued audio. The larger buffer is intended to absorb brief stalls, not to increase game speed. Simulated buffering and diagnostic playback passed computer tests; audible output and game speed still need Switch 2 hardware testing.
 
 ## Test status
 

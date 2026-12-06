@@ -18,7 +18,7 @@ static Run cadence(unsigned fps){
  size_t emulated=0,produced=0,slots=0,empty=0;bool running=false;
  uint64_t event=0,lastRelease=0;
  for(unsigned step=0;step<5*fps;++step){
-   if(step%47==30){event+=1000000000ull/fps;continue;} // one frontend tick missed
+   if((step%47==30)||(step%79==52)||(step%79==53)){event+=1000000000ull/fps;continue;} // one or two frontend ticks missed
    if(running) {
      while(slots&&event-lastRelease>=10666667){--slots;lastRelease+=10666667;}
      if(!slots)++empty;
@@ -67,5 +67,5 @@ int main(){
  const auto ntsc=cadence(60),pal=cadence(50);
  assert(ntsc.produced==239999&&pal.produced==239999);
  assert(!ntsc.dropped&&!pal.dropped&&!ntsc.projectedStarves&&!pal.projectedStarves);
- std::puts("Audio: phase continuity, FIFO bounds, non-destructive retry, NTSC/PAL cadence and simulated one-frame stall passed");
+ std::puts("Audio: phase continuity, FIFO bounds, non-destructive retry, NTSC/PAL cadence and simulated one- and two-frame stalls passed");
 }

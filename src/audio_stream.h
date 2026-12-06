@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include "defaults.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 
 namespace ns2ui {
-inline constexpr std::size_t audioBlock=512, audioPrime=5, audioBuffers=6;
+using ns64::audioBlock;
+using ns64::audioPrime;
+using ns64::audioBuffers;
 class AudioStream {
  static constexpr std::size_t capacity=4096, mask=capacity-1;
  std::array<int16_t,capacity*2> pcm{};

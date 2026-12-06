@@ -8,3 +8,5 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc tests/audio_test.cpp -o "$tmp/aud
 "$tmp/audio"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc -DNS2N64_PARSE_ONLY tests/rom_test.cpp src/ns2_smb.cpp -o "$tmp/rom"
 "$tmp/rom"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc tests/defaults_test.cpp -o "$tmp/defaults"
+"$tmp/defaults"
