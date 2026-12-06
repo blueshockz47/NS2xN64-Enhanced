@@ -1,6 +1,6 @@
 # NS2xN64 Enhanced
 
-A Nintendo 64 frontend for **Nintendo Switch 2**. This is the private **v0.1.6 Preview**, not a stable release. The library uses the NS2xPCSX button layout with its own N64 colors and controller badge.
+A Nintendo 64 frontend for **Nintendo Switch 2**. This is the private **v0.1.7 Preview**, not a stable release. The library uses the NS2xPCSX button layout with N64 colors, moving XMB-style waves, and a controller badge whose stick follows the joystick or D-pad.
 
 ## Install
 
@@ -29,7 +29,7 @@ Open **NAS → Y Settings** (or **Y → L** from the SD library). Enter the NAS 
 | ZL or ZR | N64 Z |
 | Y in library | Open Settings |
 | RS click in library | Toggle Favourite for the selected SD game |
-| L + R + + in game | Open the game menu (− and L3 + R3 still work) |
+| L3 + R3 in game | Click both sticks to open the game menu (− also works) |
 | ZL / ZR in library | Cycle All Games (SD), Favourites, Recent, NAS |
 | L / R in library | Page through the library (hold to repeat) |
 | − / + in library | Search (also tap search bar) / switch List and Grid |
@@ -39,23 +39,26 @@ Open **NAS → Y Settings** (or **Y → L** from the SD library). Enter the NAS 
 
 ## Settings
 
-- **Display:** **ParaLLEl-N64 + Glide64** defaults to **320×240, 4:3**. An existing explicit core preference is kept. **Mupen64Plus-Next + GLideN64** remains selectable and supports Performance (320×240), Original (640×480), and Full Screen 2× (1280×960). Changes take effect at the next launch.
+- **Display:** **ParaLLEl-N64 + Glide64** defaults to **1× (320×240), 4:3**. Choose **Render resolution → 2×** for a real 640×480 render target. **Fullscreen** is separate and stretches either resolution to fill the screen. An existing explicit core preference is kept. **Mupen64Plus-Next + GLideN64** remains selectable and supports Performance (320×240), Original (640×480), and Full Screen 2× (1280×960). Changes take effect at the next launch.
 - **CPU engine:** Auto JIT checks availability using the installed loader's supported API; Safe interpreter stays available. Pause to see the active CPU mode and emulation pace. No loader or firmware changes are performed.
 - **FPS counter:** Off by default. When on, it reports how many game video frames the core submits per second. It does not force the game to run at 60 FPS.
+- **Moving XMB waves:** On by default; turn motion off in Display for a static background.
 - **Audio:** Stereo is on by default and can be muted. Regional tempo is preserved. The front end resamples to the console's reported rate (normally 48 kHz) and primes six 512-frame blocks.
-- **Controllers:** Choose **Pair Two Joy-Con** and press **SL + SR** on each sideways Joy-Con. Only games with built-in local multiplayer use the second controller. The app maps each analog stick independently. On a single Joy-Con, hold **SL + SR** and click the stick to pause. To use the C buttons, hold the stick click and use the face buttons.
+- **Controllers:** Use **Button mapping** to reassign N64 A, B, Z, L, R and Start, or press **X** there to restore defaults. The layout applies to both players without changing library buttons. Choose **Pair Two Joy-Con** and press **SL + SR** on each sideways Joy-Con. Only games with built-in local multiplayer use the second controller. The app maps each analog stick independently. On a single Joy-Con, hold **SL + SR** and click the stick to pause. To use the C buttons, hold the stick click and use the face buttons.
 
 ParaLLEl uses the existing `switch/NS2xN64/lab-saves/` slot. Mupen continues to use `saves/`. Choosing a core never migrates or deletes the other core's saves.
 
 ## Offline patches
 
-In a game's options popup, **(+) Patch** toggles the matching local patch for the next launch only. Normal play is unchanged with Patch off. A patch-enabled session can read existing cartridge saves but cannot write them. A mismatched ROM ID blocks the patched launch.
+In a game's options popup, choose **L · Offline cheats**. The built-in catalog contains **6,256 supported entries across 528 ROM identities**, matched to both header checksums and region. No internet is needed. **A** enables one selected code, **X** launches and **B** goes back. Cheats default off every launch. The catalog is derived from [Gent's GPL-licensed Mupen64Plus database](https://github.com/mupen64plus/mupen64plus-core/blob/f215da56a150683005813e6795ed473a4d45bf2f/data/mupencheat.txt); variable codes and unsupported types are filtered out.
 
-Place `<exact cartridge filename>.patch` in `switch/NS2xN64/patches/` (also works with the same filename on NAS). The first line is the ROM ID, generated with `python3 tools/patch_id.py <rom path>`. Below it, put one GameShark code per line, in `AAAAAAAA VVVV` format. Only constant writes of type **80** (byte) and **81** (aligned halfword) to base N64 RDRAM are accepted, up to 32 entries. No conditional or other code types are supported. The kit includes a diagnostic patch to demonstrate the format; it does not bundle a commercial cheat database.
+For a separate custom patch, use **(+) Patch** in the game's options. A modified session can read existing cartridge saves but cannot write them. A mismatched ROM ID blocks a patched launch.
+
+Place `<exact cartridge filename>.patch` in `switch/NS2xN64/patches/` (also works with the same filename on NAS). The first line is the ROM ID, generated with `python3 tools/patch_id.py <rom path>`. Below it, put one GameShark code per line, in `AAAAAAAA VVVV` format. Only constant writes of type **80** (byte) and **81** (aligned halfword) to base N64 RDRAM are accepted, up to 32 entries. No conditional or other code types are supported. The kit includes a diagnostic patch to demonstrate the format; it targets the included original diagnostic, not a commercial game.
 
 ## Verification
 
-Native Switch 2 compilation and computer tests passed before delivery. The host harness exercises both cores using an original diagnostic cartridge, checks patch application and absence of leakage on the next launch, and verifies that patched sessions do not write saves. Host framebuffer previews cover Library, Settings, game options and the exit confirmation. The new build's physical pairing, title compatibility, FPS and audio must still be checked on Switch 2 hardware. ParaLLEl was selected based on the owner's successful render test of the preceding Core Lab build.
+Native Switch 2 compilation and computer tests passed before delivery. The host harness exercises both cores using an original diagnostic cartridge, checks patch application and absence of leakage on the next launch, and verifies that patched sessions do not write saves. Host diagnostics confirm the four ParaLLEl resolution/aspect combinations. Host framebuffer previews also cover Settings, the built-in catalog and remapping. The new build's physical pairing, title compatibility, FPS and audio must still be checked on Switch 2 hardware. ParaLLEl was selected based on the owner's successful render test of the preceding Core Lab build.
 
 ## Build and credits
 

@@ -19,3 +19,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc -DNS2N64_PARSE_ONLY tests/sd_copy
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc tests/frontend_test.cpp -o "$tmp/frontend"
 "$tmp/frontend"
 if [[ $# -ge 1 ]]; then python3 tests/renderer_policy_test.py "$1"; fi
+if [[ $# -ge 2 ]]; then
+ g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc tests/catalog_test.cpp -o "$tmp/catalog"
+ "$tmp/catalog" "$2"
+fi

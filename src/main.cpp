@@ -11,6 +11,7 @@
 #include "header_layout.h"
 #include "touch_gate.h"
 #include "cheat_patch.h"
+#include "builtin_cheats.h"
 #include "joycon.h"
 #include "exit_confirm.h"
 #include <EGL/egl.h>
@@ -34,9 +35,11 @@
 using namespace std::chrono;
 static constexpr unsigned white=0xf5f2ffff, muted=0xd4cceaff, lilac=0xc3acffff, aqua=0x9df6ddff;
 #ifdef __SWITCH__
+static const char* catalogPath="romfs:/cheats.tsv";
 static const char* dataDir="sdmc:/switch/NS2xN64";
 static const char* romDir="sdmc:/roms/n64";
 #else
+static const char* catalogPath="build/catalog/cheats.tsv";
 static const char* dataDir="./test-data";
 static const char* romDir="./test-data/roms";
 #endif
@@ -48,7 +51,13 @@ static bool inCore=false,started=false,paused=false;
 static ns64::Display displayMode=ns64::Display::Original;
 static std::string smbPath,displayPath,cpuPath;
 static bool showFps=false,soundOn=true,patchSession=false,secondController=false;
-static std::string optionsPath;
+static std::string optionsPath,presentationPath,controlsPath;
+static ns64::Controls controlMap=ns64::defaultControls;
+static ns64::Presentation presentation;
+static float badgeX=0,badgeY=0;
+static ns64::Display game_mode(bool alt){
+ return alt?(presentation.alt2x?ns64::Display::Original:ns64::Display::Performance):displayMode;
+}
 static bool autoJit=true,activeJit=false,kartProfile=false,selectedAlt=true,activeAlt=false;
 static const CoreApi* engine=&primaryCore;
 static std::string enginePath,labSaveDir,labSystemDir;
@@ -92,7 +101,7 @@ static bool env(unsigned cmd,void* arg){
      if(key=="parallel-n64-gfxplugin")v.value="glide64";
      else if(key=="parallel-n64-rspplugin")v.value="hle";
      else if(key=="parallel-n64-cpucore")v.value=activeJit?"dynamic_recompiler":"cached_interpreter";
-     else if(key=="parallel-n64-screensize")v.value="320x240";
+     else if(key=="parallel-n64-screensize")v.value=presentation.alt2x?"640x480":"320x240";
      else if(key=="parallel-n64-virefresh")v.value="auto";
      else if(key=="parallel-n64-alt-map")v.value="enabled";
    }else v.value=v.key?ns64::coreOption(v.key,displayMode,activeJit,kartProfile):nullptr;
@@ -203,7 +212,7 @@ static bool boot(std::vector<uint8_t>& rom,const std::string& name,const ns64::C
  if(!ns64::normalize(rom.data(),rom.size()))return false;
  gameKey=ns64::game_id(rom.data(),rom.size());
  if(patch&&patch->id!=gameKey)return false;
- if(!gfx::configure_game(selectedAlt?ns64::Display::Performance:displayMode))return false;
+ if(!gfx::configure_game(game_mode(selectedAlt),selectedAlt&&presentation.altFull))return false;
  patchSession=patch!=nullptr;
  activeAlt=selectedAlt;
  engine=activeAlt?&parallelCore:&primaryCore;
@@ -239,12 +248,12 @@ struct Queue {
  std::atomic<uint64_t> read{0},total{0};
  std::vector<std::string> names;
  std::vector<uint8_t> rom;
- bool ok=false,fetch=false,copy=false;
+ bool ok=false,fetch=false,copy=false,openCatalog=false;
  ns64::CopyResult copyResult=ns64::CopyResult::Failed;
  ~Queue(){cancel=true;if(worker.joinable())worker.join();}
- template<typename F> void run(bool load,F cb,bool sdCopy=false){
+ template<typename F> void run(bool load,F cb,bool sdCopy=false,bool cheats=false){
    if(worker.joinable())worker.join();
-   done=false;cancel=false;writing=false;read=total=0;fetch=load;copy=sdCopy;ok=false;
+   done=false;cancel=false;writing=false;read=total=0;fetch=load;copy=sdCopy;openCatalog=cheats;ok=false;
    copyResult=ns64::CopyResult::Failed;rom.clear();names.clear();
    try{worker=std::thread([this,cb](){try{ok=cb();}catch(...){ok=false;}done.store(true,std::memory_order_release);});}
    catch(...){done=true;}
@@ -318,10 +327,10 @@ static void binding(int x,int y,int w,const char* key,const char* label,bool act
  gfx::text(x+keyWidth+9,y+1,19,white,label,w-keyWidth-20);
 }
 static void launch_hint(unsigned alpha,bool sideways=false){
- gfx::panel(380,43,520,62,16,opacity(0x171126e4,alpha));
- gfx::panel(397,47,486,3,1,opacity(lilac,alpha));
- keycap(400,59,sideways?161:108,sideways?"SL + SR + Stick":"L + R + +",true,alpha);
- gfx::text(sideways?577:523,58,23,opacity(white,alpha),"Open in-game menu",sideways?283:337);
+ gfx::panel(380,329,520,62,16,opacity(0x171126e4,alpha));
+ gfx::panel(397,333,486,3,1,opacity(lilac,alpha));
+ keycap(400,345,sideways?161:108,sideways?"SL + SR + Stick":"L3 + R3",true,alpha);
+ gfx::text(sideways?577:523,344,23,opacity(white,alpha),"Open in-game menu",sideways?283:337);
 }
 static void menu_row(int y,const char* name,const std::string& value,bool selected){
  gfx::panel(260,y,760,41,10,selected?0x392463ef:0x241839df,selected);
@@ -331,7 +340,7 @@ static void menu_row(int y,const char* name,const std::string& value,bool select
 }
 static void centered(int,int,int,int,unsigned,const std::string&);
 static constexpr int displayTab=0,audioTab=1,controlsTab=2,nasTab=3;
-static void settings(ns2smb::Config& cfg,int tab,int selected,const std::string& msg){
+static void settings(ns2smb::Config& cfg,int tab,int selected,const std::string& msg,bool mapping=false){
  gfx::panel(0,0,1280,720,0,0x0806129c);
  gfx::panel(218,50,844,620,26,0x282044fc,true);
  gfx::text(259,74,34,white,"Settings");
@@ -351,22 +360,30 @@ static void settings(ns2smb::Config& cfg,int tab,int selected,const std::string&
  }
  keycap(979,156,33,"R");
  if(tab==displayTab){
-   menu_row(222,names[0],selectedAlt?"320 x 240  /  4:3 (ParaLLEl)":std::string(mode_label())+"  /  "+mode_detail(),selected==0);
-   menu_row(276,"CPU engine",autoJit?"Auto JIT (recommended)":"Safe interpreter",selected==1);
-   menu_row(330,"Emulator core",selectedAlt?"ParaLLEl-N64 + Glide64":"Mupen64Plus-Next + GLideN64",selected==2);
-   menu_row(384,"FPS counter",showFps?"On  /  Game video frames per second":"Off",selected==3);
-   gfx::text(273,452,17,muted,"Changes apply to the next game. Each core keeps separate saves.");
+   menu_row(218,selectedAlt?"Render resolution":names[0],selectedAlt?(presentation.alt2x?"2×  /  640 × 480":"1×  /  320 × 240"):std::string(mode_label())+"  /  "+mode_detail(),selected==0);
+   menu_row(266,"CPU engine",autoJit?"Auto JIT (recommended)":"Safe interpreter",selected==1);
+   menu_row(314,"Emulator core",selectedAlt?"ParaLLEl-N64 + Glide64":"Mupen64Plus-Next + GLideN64",selected==2);
+   menu_row(362,"FPS counter",showFps?"On  /  Game video frames per second":"Off",selected==3);
+   if(selectedAlt)menu_row(410,"Fullscreen",presentation.altFull?"On  /  Fill screen (stretched)":"Off  /  Original 4:3",selected==4);
+   menu_row(selectedAlt?458:410,"Moving XMB waves",presentation.motion?"On":"Off  /  Still background",selected==(selectedAlt?5:4));
+   gfx::text(273,514,17,muted,"Game display changes apply to the next launch. Saves stay separate.");
  }else if(tab==audioTab){
    menu_row(222,"Game sound",soundOn?"On  /  Stereo":"Muted",selected==0);
    gfx::text(273,298,18,muted,"Sound follows the game's original tempo.");
    gfx::text(273,333,17,muted,"Muting has no effect on game speed or controls.");
  }else if(tab==controlsTab){
+   if(mapping){
+     for(int i=0;i<6;++i)menu_row(209+47*i,ns64::mappedControls[i],ns64::buttonLabels[controlMap[i]],selected==i);
+     gfx::text(273,505,17,muted,"A or Left / Right to change. X restores defaults. Shared by both players.");
+   }else{
    menu_row(222,"Pair Two Joy-Con",secondController?"Player 2 connected":"Open Nintendo controller pairing",selected==0);
-   gfx::text(272,302,18,white,"Hold SL + SR on each sideways Joy-Con.");
-   gfx::text(272,343,17,muted,"Stick: N64 analog   /   SL, SR: N64 L, R   /   Outer shoulder: Z");
-   gfx::text(272,378,17,muted,"Sideways: hold SL + SR and click the stick for the game menu.");
-   gfx::text(272,413,17,muted,"Full controller: hold L + R and tap (+) for the game menu.");
-   gfx::text(272,448,17,muted,"Sideways C-buttons: hold the stick click and use face buttons.");
+   menu_row(270,"Button mapping","Configure gameplay buttons",selected==1);
+   gfx::text(272,324,18,white,"Hold SL + SR on each sideways Joy-Con.");
+   gfx::text(272,361,17,muted,"Stick: N64 analog   /   SL, SR: N64 L, R   /   Outer shoulder: Z");
+   gfx::text(272,395,17,muted,"Sideways: hold SL + SR and click the stick for the game menu.");
+   gfx::text(272,429,17,muted,"Full controller: click both sticks (L3 + R3) for the game menu.");
+   gfx::text(272,463,17,muted,"Sideways C-buttons: hold the stick click and use face buttons.");
+   }
  }else{
    const auto a=edit_fields(cfg);
    for(int i=1;i<=7;i++){
@@ -377,7 +394,7 @@ static void settings(ns2smb::Config& cfg,int tab,int selected,const std::string&
  }
  gfx::text(261,551,17,lilac,msg,757);
  gfx::panel(260,590,760,1,1,0x8c79b095);
- binding(260,611,166,"A",tab==nasTab||tab==controlsTab?"Select":"Change",true);
+ binding(260,611,166,"A",tab==nasTab||(tab==controlsTab&&!mapping)?"Select":"Change",true);
  binding(450,611,214,"D-pad","Navigate",false,58);
  binding(865,611,155,"B","Back");
 }
@@ -387,7 +404,7 @@ static void pause_menu(int selected,const std::string& title,const std::string& 
  gfx::text(267,166,35,white,"Game paused");
  gfx::text(269,222,21,lilac,title,735);
  gfx::text(269,253,17,muted,pace,735);
- gfx::text(269,277,16,aqua,std::string(cpu_status())+"   /   "+(activeAlt?"ParaLLEl-N64":mode_label()),735);
+ gfx::text(269,277,16,aqua,std::string(cpu_status())+"   /   "+(activeAlt?(presentation.alt2x?"ParaLLEl-N64 2×":"ParaLLEl-N64 1×"):mode_label()),735);
  const char* rows[]={"Resume game","Return to library"};
  for(int i=0;i<2;++i){
    const int y=305+63*i;
@@ -438,13 +455,33 @@ static void game_actions(const std::string& name,bool nas=true,bool patchAvailab
  }
  const int y=nas?398:342;
  if(patchAvailable)binding(282,y,265,"+",patchEnabled?"Patch on":"Patch off",patchEnabled);
- else gfx::text(282,y+4,18,muted,"Offline patches: none for this file",290);
- gfx::text(595,y+5,16,patchEnabled?aqua:muted,patchEnabled?"Saves won’t be written.":patchAvailable?"Press (+) to enable for one launch.":"Optional GameShark file on SD.",402);
+
+ if(patchAvailable)gfx::text(595,y+5,16,patchEnabled?aqua:muted,patchEnabled?"Saves won’t be written.":"Press (+) to enable for one launch.",402);
+ binding(282,454,265,"L","Offline cheats");
+ gfx::text(595,460,16,muted,"Browse built-in codes for this cartridge.",402);
  binding(282,506,139,"B","Back");
 }
 static void centered(int x,int y,int w,int size,unsigned c,const std::string& value){
  const float inset=std::max(6.f,(w-gfx::key_width(size,value))*.5f);
  gfx::text(x+inset,y,size,c,value,w-inset-6);
+}
+static void cheats_menu(const std::string& title,const std::vector<ns64::NamedCheat>& rows,int at,int armed){
+ gfx::panel(0,0,1280,720,0,0x080612b0);
+ gfx::panel(210,59,860,602,24,0x231b44ff,true);
+ gfx::text(250,79,34,white,"Offline cheats");
+ gfx::text(252,132,17,lilac,title,760);
+ if(rows.empty())gfx::text(252,254,21,muted,"No supported built-in codes match this cartridge revision.",770);
+ const int count=static_cast<int>(rows.size());
+ const int first=std::max(0,std::min(at-6,count-7));
+ for(int n=0;n<7&&first+n<count;++n){
+   const int index=first+n;
+   menu_row(183+n*48,armed==index?"On":"Off",rows[index].name,at==index);
+ }
+ if(count)gfx::text(252,525,16,muted,std::to_string(at+1)+" / "+std::to_string(count)
+    +(armed<0?"  /  All cheats off":"  /  One cheat enabled. Saving paused."),755);
+ binding(252,587,197,"A","Toggle",count!=0);
+ binding(474,587,196,"X","Launch",true);
+ binding(902,587,117,"B","Back");
 }
 static void source_tag(int x,int y,bool nas){
  const auto color=nas?0xc3acffff:aqua;
@@ -460,8 +497,9 @@ static void brand(){
  gfx::panel(90,41,12,16,6,0xc0b1deff);
  gfx::panel(53,38,10,3,1,0x514470ff);
  gfx::panel(56,35,3,9,1,0x514470ff);
- gfx::panel(69,44,10,10,5,0x685787ff);
- gfx::panel(72,46,5,5,2,0xa99ac9ff);
+ gfx::panel(67,42,14,14,7,0x685787ff);
+ gfx::panel(69+badgeX,44+badgeY,10,10,5,0xa99ac9ff);
+ gfx::panel(71+badgeX,45+badgeY,5,5,2,0xd3c6eeff);
  gfx::panel(84,42,4,4,2,0x44bfb3ff);
  gfx::panel(89,39,4,4,2,0x607bf2ff);
  gfx::panel(94,35,4,4,2,0xfcc46aff);
@@ -563,6 +601,8 @@ static void library(const std::vector<std::string>& list,int tab,int selection,i
 static void init_dirs(){
  savDir=std::string(dataDir)+"/saves";labSaveDir=std::string(dataDir)+"/lab-saves";labSystemDir=std::string(dataDir)+"/lab-system";enginePath=std::string(dataDir)+"/core.mode";sysDir=std::string(dataDir)+"/system";
  optionsPath=std::string(dataDir)+"/options.mode";ns64::readOptions(optionsPath,showFps,soundOn);
+ controlsPath=std::string(dataDir)+"/controls.mode";controlMap=ns64::readControls(controlsPath);
+ presentationPath=std::string(dataDir)+"/presentation.mode";presentation=ns64::readPresentation(presentationPath);gfx::motion(presentation.motion);
  smbPath=std::string(dataDir)+"/smb.conf";displayPath=std::string(dataDir)+"/display.mode";cpuPath=std::string(dataDir)+"/cpu.mode";
  mkdir(dataDir,0777);mkdir((std::string(dataDir)+"/patches").c_str(),0777);mkdir(savDir.c_str(),0777);mkdir(labSaveDir.c_str(),0777);mkdir(labSystemDir.c_str(),0777);mkdir(sysDir.c_str(),0777);
  displayMode=ns64::readDisplay(displayPath);autoJit=ns64::readAutoJit(cpuPath);selectedAlt=ns64::readAltCore(enginePath);
@@ -578,14 +618,13 @@ static void padInput(const PadState& pad,jc::Side side,unsigned p){
  const auto mapped=jc::map(side,raw);
  const auto b=mapped.game;
  const struct {u64 mask;unsigned id;} map[]={
- {HidNpadButton_A,RETRO_DEVICE_ID_JOYPAD_B},{HidNpadButton_B,RETRO_DEVICE_ID_JOYPAD_Y},
- {HidNpadButton_Plus,RETRO_DEVICE_ID_JOYPAD_START},
  {HidNpadButton_Up,RETRO_DEVICE_ID_JOYPAD_UP},{HidNpadButton_Down,RETRO_DEVICE_ID_JOYPAD_DOWN},
- {HidNpadButton_Left,RETRO_DEVICE_ID_JOYPAD_LEFT},{HidNpadButton_Right,RETRO_DEVICE_ID_JOYPAD_RIGHT},
- {HidNpadButton_L,RETRO_DEVICE_ID_JOYPAD_SELECT},{HidNpadButton_R,RETRO_DEVICE_ID_JOYPAD_R2},
- {HidNpadButton_ZL|HidNpadButton_ZR,RETRO_DEVICE_ID_JOYPAD_L2}};
+ {HidNpadButton_Left,RETRO_DEVICE_ID_JOYPAD_LEFT},{HidNpadButton_Right,RETRO_DEVICE_ID_JOYPAD_RIGHT}};
  buttons[p]=0;axes[p]={};if(side==jc::Side::Disconnected||mapped.pause)return;
  for(auto m:map)if(b&m.mask)buttons[p]|=uint16_t(1u<<m.id);
+ const unsigned ids[]={RETRO_DEVICE_ID_JOYPAD_B,RETRO_DEVICE_ID_JOYPAD_Y,RETRO_DEVICE_ID_JOYPAD_L2,
+     RETRO_DEVICE_ID_JOYPAD_SELECT,RETRO_DEVICE_ID_JOYPAD_R2,RETRO_DEVICE_ID_JOYPAD_START};
+ for(unsigned i=0;i<controlMap.size();++i)if(ns64::mapped(controlMap,i,b))buttons[p]|=uint16_t(1u<<ids[i]);
  const auto norm=[](int v){return int16_t(std::clamp(v,-32767,32767));};
  if(jc::sideways(side)){
    const bool left=side==jc::Side::Left;
@@ -651,10 +690,12 @@ int main(){
  const auto favouritesPath=std::string(dataDir)+"/favourites.list",recentPath=std::string(dataDir)+"/recent.list";
  auto favourites=ns64::readList(favouritesPath,200),recent=ns64::readList(recentPath,32);
  ns64::CheatPatch patch{};
- bool patchAvailable=false,patchEnabled=false;
+ bool patchAvailable=false,patchEnabled=false,showCheats=false;
+ std::vector<ns64::NamedCheat> cheats;std::vector<uint8_t> cheatRom;
+ int cheatAt=0,armedCheat=-1;
  const auto nas=[&]{return tab==3;};
  std::string msg="Choose a cartridge",pending,settingsMsg,query;
- bool showSettings=false,showNasActions=false;int settingsPage=displayTab,setting=0,pauseRow=0;ns2smb::Config draft;
+ bool showSettings=false,showNasActions=false,showMapping=false;int settingsPage=displayTab,setting=0,pauseRow=0;ns2smb::Config draft;
  auto repeatAt=steady_clock::now(),saveAt=repeatAt,launchAt=repeatAt,paceAt=repeatAt;
  auto pageAt=repeatAt;ns2ui::ExitConfirm exitConfirm;
  const auto filter=[&](){
@@ -691,7 +732,7 @@ int main(){
    }else q.run(false,[&](){q.names=local_games();return true;});
    task=true;
  };
- const auto nasTransfer=[&](bool copy){
+ const auto nasTransfer=[&](bool copy,bool openCatalog=false){
    ns2smb::Config conf;
    if(!net||!load_config(conf)){msg="Press Y for NAS / SMB settings.";return;}
    auto name=pending;
@@ -703,13 +744,27 @@ int main(){
      mkdir("sdmc:/roms",0777);
      q.copyResult=ns64::copyToSd(romDir,name,q.rom,q.cancel,q.read);
      return q.copyResult==ns64::CopyResult::Ok;
-   },copy);
+   },copy,openCatalog);
    task=true;
+ };
+ const auto start_game=[&](std::vector<uint8_t>& rom,const ns64::CheatPatch* active){
+   if(!boot(rom,pending,active))return false;
+   remember_recent();fpsFrom=0;videoFps=-1;
+   launchAt=paceAt=steady_clock::now();measured=0;lastPresented=0;oldHint=false;oldPaused=false;pace="Measuring emulation pace...";
+   pacer.reset(launchAt,av.timing.fps);saveAt=launchAt+seconds(20);
+   return true;
  };
  while(appletMainLoop()){
    const auto [down,held,sidePause]=sampled();
    auto now=steady_clock::now();
-   if(showSettings||inCore||showNasActions||task||held||down)searchTouch.suspend();
+   if(!inCore){
+     const unsigned p=lastMenuPad==1?1:0;
+     const float x=held&HidNpadButton_Left?-1.f:held&HidNpadButton_Right?1.f:axes[p][0]/32767.f;
+     const float y=held&HidNpadButton_Up?-1.f:held&HidNpadButton_Down?1.f:axes[p][1]/32767.f;
+     badgeX+=(std::clamp(x,-1.f,1.f)*3.f-badgeX)*.55f;
+     badgeY+=(std::clamp(y,-1.f,1.f)*3.f-badgeY)*.55f;
+   }
+   if(showSettings||showCheats||inCore||showNasActions||task||held||down)searchTouch.suspend();
    else {
      HidTouchScreenState state{};
      if(hidGetTouchScreenStates(&state,1)>0){
@@ -719,10 +774,8 @@ int main(){
      }else searchTouch.suspend();
    }
    if(inCore){
-     constexpr auto menu=HidNpadButton_L|HidNpadButton_R|HidNpadButton_Plus;
-     constexpr auto legacy=HidNpadButton_StickL|HidNpadButton_StickR;
-     const bool menuPress=sidePause||((held&menu)==menu&&(down&menu))||
-                         ((held&legacy)==legacy&&(down&legacy))||(down&HidNpadButton_Minus);
+     constexpr auto menu=HidNpadButton_StickL|HidNpadButton_StickR;
+     const bool menuPress=sidePause||((held&menu)==menu&&(down&menu))||(down&HidNpadButton_Minus);
      if(!paused&&menuPress){paused=true;pauseRow=0;audio_off();save();}
      else if(paused){
        if(down&(HidNpadButton_AnyUp|HidNpadButton_AnyDown))pauseRow=1-pauseRow;
@@ -773,18 +826,22 @@ int main(){
    if(task&&q.done){
      if(q.worker.joinable())q.worker.join();
      if(q.fetch){
-        if(q.copy){
+        if(q.openCatalog){
+          if(!q.cancel&&q.ok&&ns64::normalize(q.rom.data(),q.rom.size())){
+            const auto key=ns64::cartridge_cheat_key(q.rom.data(),q.rom.size());
+            const auto id=ns64::game_id(q.rom.data(),q.rom.size());
+            cheats=ns64::readCatalog(catalogPath,key,id);
+            cheatRom.swap(q.rom);cheatAt=0;armedCheat=-1;showCheats=true;
+          }else msg=q.cancel?"Cheat lookup cancelled.":"Unable to read cartridge for cheats.";
+        }else if(q.copy){
           if(q.ok){sd=local_games();msg="Copied to SD. Find it under All Games.";}
           else if(q.copyResult==ns64::CopyResult::Exists)msg="This name already exists on SD. The existing game was kept.";
           else if(q.copyResult==ns64::CopyResult::Invalid)msg="Not a valid N64 cartridge. Nothing copied.";
           else if(q.cancel)msg="Copy cancelled.";
           else msg="Copy failed. Check the NAS connection and available SD space.";
-        }else if(!q.cancel&&q.ok&&boot(q.rom,pending,patchEnabled?&patch:nullptr)){
-          remember_recent();fpsFrom=0;videoFps=-1;
-          launchAt=paceAt=steady_clock::now();measured=0;lastPresented=0;oldHint=false;oldPaused=false;pace="Measuring emulation pace...";
-          pacer.reset(launchAt,av.timing.fps);saveAt=launchAt+seconds(20);
-        }
-        else msg=q.cancel?"Loading cancelled":patchEnabled?"Patch launch refused. Check the ROM ID or launch with Patch off.":"Unable to open cartridge.";
+        }else if(!q.cancel&&q.ok&&start_game(q.rom,patchEnabled?&patch:nullptr)){
+          // Start completed; the core now owns its cartridge memory.
+        }else msg=q.cancel?"Loading cancelled":patchEnabled?"Patch launch refused. Check the ROM ID or launch with Patch off.":"Unable to open cartridge.";
         patchEnabled=false;
         std::vector<uint8_t>().swap(q.rom);
      }else{
@@ -793,8 +850,38 @@ int main(){
      }
      task=false;if(inCore)continue;
    }
+   if(showCheats){
+     if(down==HidNpadButton_B){
+       showCheats=false;showNasActions=true;std::vector<uint8_t>().swap(cheatRom);cheats.clear();
+       gfx::begin();library(listing,tab,selection,first,msg,nullptr,query,grid);
+       game_actions(pending,nas(),patchAvailable,patchEnabled);gfx::present();svcSleepThread(15000000);continue;
+     }else if(down==HidNpadButton_X){
+       showCheats=false;
+       const auto* code=armedCheat<0?nullptr:&cheats[armedCheat].payload;
+       if(!start_game(cheatRom,code))msg="Could not launch this cartridge.";
+       std::vector<uint8_t>().swap(cheatRom);cheats.clear();
+       if(inCore)continue;
+     }else if(!cheats.empty()){
+       const int max=static_cast<int>(cheats.size())-1;
+       if(down&HidNpadButton_AnyUp)cheatAt=std::max(0,cheatAt-1);
+       if(down&HidNpadButton_AnyDown)cheatAt=std::min(max,cheatAt+1);
+       if(down&HidNpadButton_R)cheatAt=std::min(max,cheatAt+7);
+       if(down&HidNpadButton_L)cheatAt=std::max(0,cheatAt-7);
+       if(down==HidNpadButton_A)armedCheat=armedCheat==cheatAt?-1:cheatAt;
+     }
+     if(showCheats){gfx::begin();cheats_menu(pending,cheats,cheatAt,armedCheat);gfx::present();svcSleepThread(15000000);continue;}
+   }
    if(showNasActions){
      if(down&HidNpadButton_B)showNasActions=false;
+     else if(down==HidNpadButton_L){
+       showNasActions=false;patchEnabled=false;
+       if(nas())nasTransfer(false,true);
+       else{
+         auto name=pending;
+         q.run(true,[&,name](){return local_read(std::string(romDir)+"/"+name,q);},false,true);
+         task=true;
+       }
+     }
      else if(patchAvailable&&down==HidNpadButton_Plus)patchEnabled=!patchEnabled;
      else if(nas()&&(down&(HidNpadButton_X|HidNpadButton_Y))){
        showNasActions=false;nasTransfer(!(down&HidNpadButton_X));
@@ -807,24 +894,32 @@ int main(){
      gfx::present();svcSleepThread(15000000);continue;
    }
    if(showSettings){
-     if(down&HidNpadButton_B){showSettings=false;draft={};}
+     if(down&HidNpadButton_B){
+       if(showMapping){showMapping=false;setting=1;settingsMsg.clear();}
+       else{showSettings=false;draft={};}
+     }
      else{
-       if(down&(HidNpadButton_L|HidNpadButton_R)){
+       if(!showMapping&&(down&(HidNpadButton_L|HidNpadButton_R))){
          settingsPage=(settingsPage+((down&HidNpadButton_R)?1:3))%4;
          setting=settingsPage==nasTab?1:0;settingsMsg.clear();
        }else if(settingsPage==displayTab){
-         if(down&HidNpadButton_AnyUp)setting=(setting+3)%4;
-         if(down&HidNpadButton_AnyDown)setting=(setting+1)%4;
+         const int n=selectedAlt?6:5;
+         if(down&HidNpadButton_AnyUp)setting=(setting+n-1)%n;
+         if(down&HidNpadButton_AnyDown)setting=(setting+1)%n;
          if(down&(HidNpadButton_A|HidNpadButton_AnyLeft|HidNpadButton_AnyRight)){
            bool ok=false;
-           if(setting==0&&selectedAlt){settingsMsg="ParaLLEl uses 320 x 240. Mupen supports the other display modes.";}
+           if(setting==0&&!selectedAlt)ok=change_mode((down&HidNpadButton_AnyLeft)?-1:1);
+           else if(setting==1){if((ok=ns64::writeAutoJit(cpuPath,!autoJit)))autoJit=!autoJit;}
+           else if(setting==2){if((ok=ns64::writeAltCore(enginePath,!selectedAlt)))selectedAlt=!selectedAlt;}
+           else if(setting==3){if((ok=ns64::writeOptions(optionsPath,!showFps,soundOn)))showFps=!showFps;}
            else {
-             if(setting==0)ok=change_mode((down&HidNpadButton_AnyLeft)?-1:1);
-             if(setting==1&& (ok=ns64::writeAutoJit(cpuPath,!autoJit)))autoJit=!autoJit;
-             if(setting==2&& (ok=ns64::writeAltCore(enginePath,!selectedAlt)))selectedAlt=!selectedAlt;
-             if(setting==3&& (ok=ns64::writeOptions(optionsPath,!showFps,soundOn)))showFps=!showFps;
-             settingsMsg=ok?"Saved for the next game.":"Could not save this setting.";
+             auto next=presentation;
+             if(setting==0)next.alt2x=!next.alt2x;
+             else if(selectedAlt&&setting==4)next.altFull=!next.altFull;
+             else next.motion=!next.motion;
+             if((ok=ns64::writePresentation(presentationPath,next))){presentation=next;gfx::motion(presentation.motion);}
            }
+           settingsMsg=ok?"Preference saved.":"Could not save this setting.";
          }
        }else if(settingsPage==audioTab){
          if(down&HidNpadButton_A){
@@ -833,9 +928,24 @@ int main(){
            settingsMsg=ok?"Sound preference saved.":"Could not save this setting.";
          }
        }else if(settingsPage==controlsTab){
-         if(down==HidNpadButton_A){
-           const bool ok=pair_joycon();sampled(true);
-           settingsMsg=ok?"Two controllers ready for local multiplayer.":"Open HOME → Controllers → Change Grip/Order and pair separately.";
+         if(showMapping){
+           if(down&HidNpadButton_AnyUp)setting=(setting+5)%6;
+           if(down&HidNpadButton_AnyDown)setting=(setting+1)%6;
+           if(down&(HidNpadButton_A|HidNpadButton_X|HidNpadButton_AnyLeft|HidNpadButton_AnyRight)){
+             auto next=controlMap;
+             if(down&HidNpadButton_X)next=ns64::defaultControls;
+             else next[setting]=(next[setting]+((down&HidNpadButton_AnyLeft)?ns64::bindingCount-1:1))%ns64::bindingCount;
+             const bool ok=ns64::writeControls(controlsPath,next);
+             if(ok)controlMap=next;
+             settingsMsg=ok?"Button mapping saved.":"Could not save button mapping.";
+           }
+         }else{
+           if(down&(HidNpadButton_AnyUp|HidNpadButton_AnyDown))setting=1-setting;
+           if(down==HidNpadButton_A&&setting==1){showMapping=true;setting=0;settingsMsg.clear();}
+           else if(down==HidNpadButton_A){
+             const bool ok=pair_joycon();sampled(true);
+             settingsMsg=ok?"Two controllers ready for local multiplayer.":"Open HOME → Controllers → Change Grip/Order and pair separately.";
+           }
          }
        }else{
          if(down&HidNpadButton_AnyUp)setting=setting==1?7:setting-1;
@@ -851,7 +961,7 @@ int main(){
          }
        }
      }
-     if(showSettings){gfx::begin();settings(draft,settingsPage,setting,settingsMsg);gfx::present();}
+     if(showSettings){gfx::begin();settings(draft,settingsPage,setting,settingsMsg,showMapping);gfx::present();}
      svcSleepThread(15000000);continue;
    }
    if(task){if(down&HidNpadButton_B)q.cancel=true;}
@@ -911,14 +1021,22 @@ int main(){
 int main(int argc,char** argv){
  init_dirs();
  const std::string view=argc==3?argv[1]:"";
- const bool hi=view=="--settings"||view=="--display"||view=="--pause"||view=="--nas-options"||view=="--grid"||view=="--preview"||view=="--audio"||view=="--controllers"||view=="--exit";
+ const bool hi=view=="--settings"||view=="--display"||view=="--pause"||view=="--nas-options"||view=="--grid"||view=="--preview"||view=="--audio"||view=="--controllers"||view=="--exit"||view=="--mapping"||view=="--cheats"||view=="--wave-a"||view=="--wave-b"||view=="--still-a"||view=="--still-b"||view=="--launch-hint";
  if(!gfx::init("assets/fonts/OpenSans-Regular.ttf",hi?1920:1280,hi?1080:720))return 1;
  if(hi){
+   if(view.find("--wave-")==0||view.find("--still-")==0){
+     gfx::motion(view.find("--wave-")==0);gfx::preview_phase(view.back()=='a'?0.f:3.f);
+     badgeX=view.back()=='a'?-2.f:2.f;
+     if(view.find("--still-")==0)badgeX=0.f;
+   }
    gfx::begin();ns2smb::Config sample{"192.0.2.14","Games","Nintendo 64","read-only","hidden-never-rendered",""};
    if(view=="--grid")library({"Sample cartridge 01.z64","Sample cartridge 02.v64","Homebrew test.n64"},0,0,0,"Nintendo 64 library / Cartridge saves stay on SD",nullptr,"",true);
    else if(view=="--exit")library({"Mario Kart 64.z64"},0,0,0,"Press B again to exit",nullptr);
-   else if(view=="--preview")library({"Mario Kart 64.z64","Sample cartridge 02.v64","Homebrew test.n64"},0,0,0,"Nintendo 64 library / Cartridge saves stay on SD",nullptr);
+   else if(view=="--cheats")cheats_menu("Mario Kart 64 (USA)",ns64::readCatalog(catalogPath,"3E5055B62E92DA5245",1),0,-1);
+   else if(view=="--mapping")settings(sample,controlsTab,0,"",true);
+   else if(view=="--preview"||view.find("--wave-")==0||view.find("--still-")==0)library({"Mario Kart 64.z64","Sample cartridge 02.v64","Homebrew test.n64"},0,0,0,"Nintendo 64 library / Cartridge saves stay on SD",nullptr);
    else if(view=="--nas-options"){library({"Sample cartridge.z64"},3,0,0,"Nintendo 64 library / Cartridge saves stay on SD",nullptr);game_actions("Sample cartridge.z64",true,true,true);}
+   else if(view=="--launch-hint")launch_hint(255);
    else if(view=="--pause")pause_menu(0,"Sample cartridge","Emulation pace: 100%  /  59.94 of 59.94 Hz");
    else settings(sample,view=="--settings"?nasTab:view=="--audio"?audioTab:view=="--controllers"?controlsTab:displayTab,view=="--settings"?5:view=="--display"?2:0,"");
    const bool ok=gfx::capture(argv[2]);gfx::end();return ok?0:2;
@@ -932,11 +1050,18 @@ int main(int argc,char** argv){
  }
  const bool testAlt=argc==4&&std::string(argv[3])=="--alt";
  const bool testPatch=argc==4&&std::string(argv[3])=="--patch";
- if(argc!=3&&!testFull&&!testPerf&&!testAlt&&!testPatch)return 2;
+ const bool testAltDisplay=argc==4&&std::string_view(argv[3]).substr(0,14)=="--alt-display-";
+ if(argc!=3&&!testFull&&!testPerf&&!testAlt&&!testPatch&&!testAltDisplay)return 2;
+ if(testAltDisplay){
+   const auto option=std::string_view(argv[3]).substr(14);
+   if(option!="1fit"&&option!="2fit"&&option!="1full"&&option!="2full")return 2;
+   presentation.alt2x=option.front()=='2';
+   presentation.altFull=option.substr(1)=="full";
+ }
  Queue q;if(!local_read(argv[1],q))return 3;
  ns64::CheatPatch samplePatch{ns64::game_id(q.rom.data(),q.rom.size()),"81200000 1234"};
  for(unsigned cycle=0;cycle<(testPatch?4u:3u);cycle++){
-   selectedAlt=testPatch?cycle<2:testAlt&&(cycle!=1);
+   selectedAlt=testAltDisplay||(testPatch?cycle<2:testAlt&&(cycle!=1));
    const bool activePatch=testPatch&&cycle%2==0;
    secondController=testPatch&&cycle%2==0;
    if(activePatch){
@@ -944,7 +1069,7 @@ int main(int argc,char** argv){
      if(boot(q.rom,"Wrong ROM fingerprint",&wrong))return 8;
    }
    if(!boot(q.rom,"Test cartridge",activePatch?&samplePatch:nullptr))return 3;
-   const auto expected=ns64::game_surface(activeAlt?ns64::Display::Performance:displayMode);
+   const auto expected=ns64::game_surface(game_mode(activeAlt));
    if(av.geometry.base_width!=expected.w||av.geometry.base_height!=expected.h){
      fprintf(stderr,"unexpected geometry %ux%u for %s\n",av.geometry.base_width,av.geometry.base_height,activeAlt?"LAB":"MAIN");return 5;
    }
@@ -963,7 +1088,7 @@ int main(int argc,char** argv){
        if(!save()||access(save_name().c_str(),F_OK)==0)return 9;
      }
    }
-   fprintf(stderr,"%s cycle %u: %u frames, %u audio samples\n",activeAlt?"ParaLLEl-N64":"Mupen64Plus-Next",cycle+1,coreFrames,audioFrames);
+   fprintf(stderr,"%s cycle %u: %ux%u, %u frames, %u audio samples\n",activeAlt?"ParaLLEl-N64":"Mupen64Plus-Next",cycle+1,expected.w,expected.h,coreFrames,audioFrames);
    if(coreFrames<160||audioFrames<110000)return 4;
    close_game();
  }

@@ -95,6 +95,21 @@ fi
 make -C "$AM" -j"$JOBS" platform=libounce ARCH=aarch64 STATIC_LINKING=1 TARGET=parallel_n64_alt.elf parallel_n64_alt.elf
 python3 tools/isolate_alt.py aarch64-none-elf-gcc aarch64-none-elf-nm aarch64-none-elf-objcopy "$AM/parallel_n64_alt.elf" build/parallel-core.o
 
+CHEAT_PIN=f215da56a150683005813e6795ed473a4d45bf2f
+CHEAT_SHA=d3206c3f5cf57a8ebcc29729837fb9f5c1645a6c571e68aa08a178db2e950b36
+catalog=delivery/vendor-src/mupencheat.txt
+if ! test -r "$catalog"; then
+  mkdir -p build/catalog
+  catalog=build/catalog/mupencheat.txt
+fi
+if ! test -r "$catalog"; then
+  curl -fsSL --retry 2 --connect-timeout 12 --max-time 60 \
+    "https://raw.githubusercontent.com/mupen64plus/mupen64plus-core/$CHEAT_PIN/data/mupencheat.txt" -o "$catalog.tmp"
+  printf '%s  %s\n' "$CHEAT_SHA" "$catalog.tmp" | sha256sum -c
+  mv "$catalog.tmp" "$catalog"
+fi
+python3 tools/make_cheats.py "$catalog" build/romfs/cheats.tsv
+cp assets/CHEATS-NOTICE.txt build/romfs/
 cp assets/fonts/* build/romfs/
 aarch64-none-elf-g++ -std=gnu++17 -O2 -mcpu=cortex-a78c+crypto -mtp=soft -fPIE -ffunction-sections -fdata-sections -D__SWITCH__ -D__SWITCH2__ \
  -I"$NX/include" -I"$P2/include" -I"$P1/include" -I"$P1/include/freetype2" -I"$M/libretro-common/include" -I"$SMB/include" \
@@ -102,7 +117,7 @@ aarch64-none-elf-g++ -std=gnu++17 -O2 -mcpu=cortex-a78c+crypto -mtp=soft -fPIE -
  -L"$P2/lib" -L"$P1/lib" -L"$NX/lib" -L"$SMB/lib" -Wl,--start-group \
  "$M/mupen64plus_next_libretro_libnx.a" build/parallel-core.o "$P2/lib/kaihen-jit.o" -lsmb2 -lfreetype -lharfbuzz -lpng16 -lbz2 -lz -lEGL -lGLESv2 -lglapi -ldrm_nouveau -lnx -lm -Wl,--end-group \
  -o build/NS2xN64.elf
-nacptool --create 'NS2xN64' 'SwitchNest' '0.1.6' build/NS2xN64.nacp
+nacptool --create 'NS2xN64' 'SwitchNest' '0.1.7' build/NS2xN64.nacp
 icon=()
 if test -s assets/icon.jpg;then icon=(--icon=assets/icon.jpg);fi
 elf2nro build/NS2xN64.elf dist/NS2xN64.nro --nacp=build/NS2xN64.nacp --romfsdir=build/romfs "${icon[@]}"

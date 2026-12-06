@@ -3,6 +3,7 @@
 #include <EGL/egl.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include <chrono>
 #include <algorithm>
 #include <array>
 #include <vector>
@@ -24,6 +25,14 @@ static std::map<unsigned,Glyph> glyphs;
 static int gx=1,gy=1,row=0;
 static constexpr int ATLAS=2048;
 static ns64::Display displayMode=ns64::Display::Original;
+static bool fullViewport=false,wavesMove=true;
+static GLint locWave=-1;
+static const auto waveStart=std::chrono::steady_clock::now();
+#ifdef NS64_HOST
+static float previewPhase=-1.f;
+void preview_phase(float phase){previewPhase=phase;}
+#endif
+void motion(bool enabled){wavesMove=enabled;}
 static ns64::Surface gameSize{0,0};
 static GLuint shader(GLenum type,const char* code){
  GLuint s=glCreateShader(type);glShaderSource(s,1,&code,nullptr);glCompileShader(s);
@@ -65,7 +74,7 @@ bool init(const char* file,int testWidth,int testHeight){
  const char* fs=R"(#version 300 es
  precision highp float;in vec2 uv;in vec2 local;out vec4 outColor;
  uniform sampler2D tex0;uniform vec4 rect, tint;
- uniform float rad;uniform int mode;
+ uniform float rad, wavePhase;uniform int mode;
  void main(){
  if(mode==1){outColor=vec4(tint.rgb,tint.a*texture(tex0,uv).r);return;}
  if(mode==2){outColor=vec4(texture(tex0,uv).rgb,1.);return;}
@@ -75,7 +84,7 @@ bool init(const char* file,int testWidth,int testHeight){
     float x=local.x,waves=0.;
     for(int i=0;i<3;i++){
       float t=float(i);
-      float y=.708+.063*sin(5.2*x+t*.38)+.019*t;
+      float y=.708+.063*sin(5.2*x+t*.38+wavePhase)+.009*sin(2.0*x+wavePhase*2.+t)+.019*t;
       waves+=exp(-abs(local.y-y)*340.)*smoothstep(.0,.30,x)*(1.-.6*x);
     }
     outColor=vec4(vec3(.029,.025,.073)+vec3(.18,.086,.30)*violet+vec3(.013,.062,.088)*teal+vec3(.050,.039,.096)*waves,1.);
@@ -90,7 +99,7 @@ bool init(const char* file,int testWidth,int testHeight){
  if(!v||!f)return false;prog=glCreateProgram();glAttachShader(prog,v);glAttachShader(prog,f);glLinkProgram(prog);
  glDeleteShader(v);glDeleteShader(f);GLint ok=0;glGetProgramiv(prog,GL_LINK_STATUS,&ok);if(!ok)return false;
  locRect=glGetUniformLocation(prog,"rect");locUv=glGetUniformLocation(prog,"uvrect");
- locTint=glGetUniformLocation(prog,"tint");locRad=glGetUniformLocation(prog,"rad");locMode=glGetUniformLocation(prog,"mode");
+ locTint=glGetUniformLocation(prog,"tint");locRad=glGetUniformLocation(prog,"rad");locMode=glGetUniformLocation(prog,"mode");locWave=glGetUniformLocation(prog,"wavePhase");
  glGenVertexArrays(1,&vao);glGenTextures(1,&fontTex);tex(fontTex,GL_LINEAR);
  const std::vector<uint8_t> blank(ATLAS*ATLAS);
  glTexImage2D(GL_TEXTURE_2D,0,GL_R8,ATLAS,ATLAS,0,GL_RED,GL_UNSIGNED_BYTE,blank.data());
@@ -104,7 +113,8 @@ bool init(const char* file,int testWidth,int testHeight){
  }
  return configure_game(ns64::Display::Original);
 }
-bool configure_game(ns64::Display mode){
+bool configure_game(ns64::Display mode,bool forceFullscreen){
+ fullViewport=forceFullscreen;
  const auto dim=ns64::game_surface(mode);
  if(gameSize.w==dim.w&&gameSize.h==dim.h){displayMode=mode;return true;}
  // Drain pre-existing GL errors so we can detect a failure to allocate
@@ -138,7 +148,14 @@ void begin(bool backdrop){
  glActiveTexture(GL_TEXTURE0);glBindSampler(0,0);glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
  glPixelStorei(GL_UNPACK_ALIGNMENT,1);glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
  glEnable(GL_BLEND);glBlendEquation(GL_FUNC_ADD);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
- glUseProgram(prog);glBindVertexArray(vao);if(backdrop)rect(0,0,1280,720,0,0,3);
+ glUseProgram(prog);glBindVertexArray(vao);if(backdrop){
+   float phase=wavesMove?std::fmod(std::chrono::duration<float>(std::chrono::steady_clock::now()-waveStart).count()*.63f,6.2831853f):0.f;
+#ifdef NS64_HOST
+   if(previewPhase>=0.f&&wavesMove)phase=previewPhase;
+#endif
+   glUniform1f(locWave,phase);
+   rect(0,0,1280,720,0,0,3);
+ }
 }
 void present(){eglSwapBuffers(d,surface);}
 void panel(float x,float y,float w,float h,float r,unsigned c,bool active){
@@ -195,7 +212,7 @@ void game(unsigned w,unsigned h,bool flip){gw=std::min(w,gameSize.w);gh=std::min
 void draw_game(){
  glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);
  if(!gw||!gh)return;
- const auto v=ns64::viewport(displayMode,gw,gh);
+ const auto v=ns64::viewport(fullViewport?ns64::Display::Full2x:displayMode,gw,gh);
  rect(v.x,v.y,v.w,v.h,0,0xffffffff,2,color,0,invert?float(gh)/gameSize.h:0,
       float(gw)/gameSize.w,(invert?-float(gh):float(gh))/gameSize.h);
 }

@@ -84,6 +84,27 @@ bool writeList(const std::string& path,const std::vector<std::string>& values){
  for(const auto& key:values){if(key.size()!=16||key.find_first_not_of("0123456789abcdef")!=key.npos)return false;data+=key+'\n';}
  return data.size()<4097&&store(path,data);
 }
+Presentation readPresentation(const std::string& path){
+ std::string data;
+ if(!readBounded(path,data)||data.size()!=4||data[3]!='\n'||data.substr(0,3).find_first_not_of("01")!=std::string::npos)return {};
+ return {data[0]=='1',data[1]=='1',data[2]=='1'};
+}
+bool writePresentation(const std::string& path,Presentation p){
+ return store(path,std::string{p.alt2x?'1':'0',p.altFull?'1':'0',p.motion?'1':'0','\n'});
+}
+Controls readControls(const std::string& path){
+ std::string data;
+ if(!readBounded(path,data)||data.size()!=7||data.back()!='\n'||data.substr(0,6).find_first_not_of("0123456789")!=std::string::npos)return defaultControls;
+ Controls m{};
+ for(size_t i=0;i<m.size();++i)m[i]=unsigned(data[i]-'0');
+ return validControls(m)?m:defaultControls;
+}
+bool writeControls(const std::string& path,const Controls& m){
+ if(!validControls(m))return false;
+ std::string data;
+ for(const auto a:m)data.push_back(char('0'+a));
+ return store(path,data+'\n');
+}
 bool readSmb(const std::string& path,ns2smb::Config& out){
  std::string data;return readBounded(path,data)&&ns2smb::parse(data,out);
 }

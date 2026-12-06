@@ -23,6 +23,18 @@ int main(){
  const auto restored=ns64::readList(list,1);
  assert(restored.size()==1&&restored[0]=="0123456789abcdef");
  assert(unlink(prefs.c_str())==0&&unlink(list.c_str())==0);
+ const auto presentation=std::string(dir)+"/presentation.mode";
+ auto v=ns64::readPresentation(presentation);assert(!v.alt2x&&!v.altFull&&v.motion);
+ assert(ns64::writePresentation(presentation,{false,true,false}));
+ v=ns64::readPresentation(presentation);assert(!v.alt2x&&v.altFull&&!v.motion);
+ assert(ns64::writePresentation(presentation,{true,false,true}));
+ v=ns64::readPresentation(presentation);assert(v.alt2x&&!v.altFull&&v.motion);
+ const auto controls=std::string(dir)+"/controls.mode";
+ assert(ns64::readControls(controls)==ns64::defaultControls);
+ auto bindings=ns64::defaultControls;bindings[0]=2;
+ assert(ns64::writeControls(controls,bindings)&&ns64::readControls(controls)==bindings);
+ bindings[0]=99;assert(!ns64::writeControls(controls,bindings));
+ assert(unlink(controls.c_str())==0&&unlink(presentation.c_str())==0);
  const auto c=std::string(dir)+"/cpu.mode";
  assert(ns64::readAutoJit(c));
  assert(ns64::writeAutoJit(c,false)&&!ns64::readAutoJit(c));
