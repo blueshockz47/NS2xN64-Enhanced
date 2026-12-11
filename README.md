@@ -18,6 +18,7 @@
 
 <p align="center">
   <a href="https://github.com/blueshockz47/NS2xN64-Enhanced/releases/tag/v1.0.0-Stable"><strong>Download v1.0.0-Stable</strong></a> ·
+  <a href="#screenshots">Screenshots</a> ·
   <a href="#installation">Installation</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
@@ -25,6 +26,16 @@
 ## Overview
 
 NS2xN64-Enhanced combines two Nintendo 64 emulator cores in one native Switch 2 homebrew app, featuring a GBX-style Liquid Glass game library, configurable graphics and audio, offline cheats, save states and local network storage support.
+
+## Screenshots
+
+A look at the Liquid Glass interface, offline cheat manager and configurable settings. Select any screenshot to view it at full size.
+
+| Game library | Offline cheat manager |
+| :---: | :---: |
+| [![Favourites and game library tabs](2026121111175500-F7C842DDF96D6F312ACF26CAB70CC718L.jpg)](2026121111175500-F7C842DDF96D6F312ACF26CAB70CC718L.jpg) | [![Offline cheat selection menu](2026121111181500-F7C842DDF96D6F312ACF26CAB70CC718L.jpg)](2026121111181500-F7C842DDF96D6F312ACF26CAB70CC718L.jpg) |
+| **General settings** | **Controller settings** |
+| [![Emulator core, rendering and FPS settings](2026121111183800-F7C842DDF96D6F312ACF26CAB70CC718L.jpg)](2026121111183800-F7C842DDF96D6F312ACF26CAB70CC718L.jpg) | [![Joy-Con pairing and button mapping](2026121111184900-F7C842DDF96D6F312ACF26CAB70CC718L.jpg)](2026121111184900-F7C842DDF96D6F312ACF26CAB70CC718L.jpg) |
 
 ## Features
 
