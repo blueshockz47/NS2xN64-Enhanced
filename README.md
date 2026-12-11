@@ -1,27 +1,80 @@
-# NS2xN64 Enhanced
-
 <p align="center">
-  <img src="assets/icon.jpg" width="160" alt="NS2xN64 app icon" />
+  <img src="assets/icon.jpg" width="160" alt="NS2xN64 app icon">
 </p>
 
-A dual-core Nintendo 64 emulator for **Nintendo Switch 2** with the GBX-style Liquid Glass library and pause menu. This repository contains the matching source for **v1.0.0-Stable**. The release kit is prepared for a final Switch 2 smoke test before publication.
+<h1 align="center">NS2xN64-Enhanced</h1>
 
-## Install
+<p align="center">
+  Nintendo 64 homebrew emulator for Nintendo Switch 2.<br>
+  Two selectable cores. Liquid Glass interface. SD and NAS game access.
+</p>
 
-1. Back up the SD app folder. Merge the install ZIP into the SD root, replacing only `switch/NS2xN64/NS2xN64.nro`. Keep your saves and settings. Archive old preview NROs off the SD card to avoid duplicate tiles.
-2. Put legally obtained uncompressed `.z64`, `.v64`, or `.n64` cartridges in `roms/n64/`.
-3. Launch through your compatible Switch 2 homebrew environment. **A** opens game options. Choose **A · Launch game** for SD or **X · Launch game** for NAS. No cartridge images are included.
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Nintendo%20Switch%202-blue?style=flat-square" alt="Nintendo Switch 2">
+  <img src="https://img.shields.io/badge/Version-v1.0.0--Stable-brightgreen?style=flat-square" alt="v1.0.0-Stable">
+  <img src="https://img.shields.io/badge/Cores-2-blueviolet?style=flat-square" alt="Two emulator cores">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0--or--later-green?style=flat-square" alt="GPL-2.0-or-later"></a>
+</p>
 
-## NAS
+<p align="center">
+  <a href="https://github.com/blueshockz47/NS2xN64-Enhanced/releases"><strong>Releases</strong></a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
-Open **NAS → Y Settings** (or **Y → L** from the SD library). Enter the NAS IPv4 address, share, optional folder, username, password, and optional domain. Pick **Save NAS settings**. The system keyboard masks the password and the page never displays it. The app saves the details in `switch/NS2xN64/smb.conf` on your SD card; do not share that file. Use a dedicated read-only account on a trusted local network.
+## Overview
 
-- Use **ZL/ZR** to switch tabs; NAS refreshes on entry. Press **X** to retry. From All Games, **ZL** jumps directly to NAS.
-- SMB2/3 is authenticated and signed; guest access and SMB1 are not supported. Use an IPv4 address, not a hostname.
-- Select a NAS title with **A**. Press **X · Launch game** to load it into RAM without keeping an SD copy, or **Y · Copy to SD** to save it to `roms/n64/` for offline play. **B** goes back or cancels an active transfer. Copy refuses to overwrite an existing title. Return to **All Games** to find the offline copy.
-- The NAS is not accessed during play. Cartridge saves remain on SD and share a save identity across sources and byte orders.
+NS2xN64-Enhanced combines two Nintendo 64 emulator cores in one native Switch 2 homebrew app, featuring a GBX-style Liquid Glass game library, configurable graphics and audio, offline cheats, save states and local network storage support.
 
-## Controls
+## Features
+
+| Feature | Description |
+| --- | --- |
+| Dual emulator cores | ParaLLEl-N64 + Glide64 (default), or Mupen64Plus-Next + GLideN64. |
+| Liquid Glass interface | GBX-style library and pause menu, animated XMB background, list and grid views. |
+| Game library | All Games, Favourites, Recent and NAS tabs, with search. |
+| Graphics | Selectable render resolution, aspect-fit or fullscreen display. |
+| CPU and performance | Auto ARM64 JIT where supported, safe interpreter fallback, optional FPS counter. |
+| Audio | Stereo output, resampling, regional timing and live mute controls. |
+| Save states | Ten slots per cartridge and core, with integrity checks and recovery. |
+| Offline cheats | 6,256 supported entries across 528 ROM identities; no internet required. |
+| Controllers | Configurable button mapping and two-player sideways Joy-Con support for compatible games. |
+| NAS | Authenticated, signed SMB2/3; load games into RAM or copy to SD for offline play. |
+
+## Installation
+
+### Requirements
+
+- Nintendo Switch 2 with a working KaiHEN-compatible homebrew environment.
+- microSD card with sufficient free space.
+- Your own legally obtained, uncompressed Nintendo 64 game files (`.z64`, `.v64`, `.n64`).
+- Optional: a trusted SMB2/3 NAS share.
+
+### Install v1.0.0-Stable
+
+1. Obtain the v1.0.0-Stable install ZIP from the release kit or the [Releases page](https://github.com/blueshockz47/NS2xN64-Enhanced/releases) once published.
+2. Back up your existing SD app folder, saves and settings.
+3. Extract the install ZIP and merge its `switch/` folder into the root of your microSD card. Replace only the matching application NRO; retain user files.
+4. Place your N64 games in `/switch/NS2xN64/roms/n64/`.
+5. Launch **NS2xN64** through KaiHEN.
+6. Select a game with **A**, then choose **A · Launch game** for SD or **X · Launch game** for NAS.
+
+Archive obsolete preview NROs away from the SD card to avoid duplicate app tiles.
+
+```text
+/switch/NS2xN64/
+├── NS2xN64.nro
+├── roms/
+│   └── n64/
+├── saves/
+├── lab-saves/
+├── states/
+└── patches/
+```
+
+User-data folders are shown for reference; they need not all be included in the install ZIP. No commercial game files are supplied.
+
+## Quick controls
 
 | Switch 2 | N64 or frontend |
 |---|---|
@@ -40,6 +93,15 @@ Open **NAS → Y Settings** (or **Y → L** from the SD library). Enter the NAS 
 | B twice in library | Exit |
 | D-pad / A in game menu | Navigate / select |
 | B in game menu | Resume |
+
+## NAS setup (optional)
+
+Open **NAS → Y Settings** (or **Y → L** from the SD library). Enter the NAS IPv4 address, share, optional folder, username, password, and optional domain. Pick **Save NAS settings**. The system keyboard masks the password and the page never displays it. The app saves the details in `switch/NS2xN64/smb.conf` on your SD card; do not share that file. Use a dedicated read-only account on a trusted local network.
+
+- Use **ZL/ZR** to switch tabs; NAS refreshes on entry. Press **X** to retry. From All Games, **ZL** jumps directly to NAS.
+- SMB2/3 is authenticated and signed; guest access and SMB1 are not supported. Use an IPv4 address, not a hostname.
+- Select a NAS title with **A**. Press **X · Launch game** to load it into RAM without keeping an SD copy, or **Y · Copy to SD** to save it to `roms/n64/` for offline play. **B** goes back or cancels an active transfer. Copy refuses to overwrite an existing title. Return to **All Games** to find the offline copy.
+- The NAS is not accessed during play. Cartridge saves remain on SD and share a save identity across sources and byte orders.
 
 ## Settings
 
@@ -60,7 +122,7 @@ ParaLLEl uses the existing `switch/NS2xN64/lab-saves/` slot. Mupen continues to 
 
 States are off during cheat/patch sessions. Saved data is checked for its ROM, core, size and integrity before loading. A verified replacement keeps the last version of that slot as a recovery copy; the app offers it when the current file is missing. States from other emulators and manual state-file imports are unsupported.
 
-## Offline patches
+## Offline cheats and custom patches
 
 In a game's options popup, choose **L · Offline cheats**. The built-in catalog contains **6,256 supported entries across 528 ROM identities**, matched to both header checksums and region. No internet is needed. **A** enables one selected code, **X** launches and **B** goes back. Cheats default off every launch. The catalog is derived from [Gent's GPL-licensed Mupen64Plus database](https://github.com/mupen64plus/mupen64plus-core/blob/f215da56a150683005813e6795ed473a4d45bf2f/data/mupencheat.txt); variable codes and unsupported types are filtered out.
 
@@ -68,11 +130,23 @@ For a separate custom patch, use **(+) Patch** in the game's options. A modified
 
 Place `<exact cartridge filename>.patch` in `switch/NS2xN64/patches/` (also works with the same filename on NAS). The first line is the ROM ID, generated with `python3 tools/patch_id.py <rom path>`. Below it, put one GameShark code per line, in `AAAAAAAA VVVV` format. Only constant writes of type **80** (byte) and **81** (aligned halfword) to base N64 RDRAM are accepted, up to 32 entries. No conditional or other code types are supported. For development, generate an original diagnostic cartridge with `python3 tests/make_cart.py build/diagnostic.z64` after creating the build directory.
 
-## Verification
+## Version and verification
 
-The release rebuild keeps the GBX Menu gameplay code, core pins, defaults and save paths unchanged. See [VERIFICATION.md](VERIFICATION.md) for the automated results and the remaining physical-console smoke test. Do not infer universal game compatibility or a 60 FPS guarantee.
+**v1.0.0-Stable — release kit prepared.**
 
-## Build and credits
+The stable rebuild preserves the GBX Menu gameplay code, core pins, defaults and save paths. Native AArch64 compilation, NRO packaging, KaiHEN title/version checks and automated regression tests passed.
+
+The repository verification record still calls for a final physical-console smoke test of this release kit, including real NAS and two-player checks if those features are announced. The GitHub release is not confirmed as published. Game compatibility and performance vary; a universal 60 FPS guarantee is not claimed.
+
+- [Release changelog](CHANGELOG.md)
+- [Verification results and hardware checklist](VERIFICATION.md)
+- [Development guide](DEVELOPMENT.md)
+
+NRO SHA-256:
+
+`40f8eceb4246889dff692454722e9d4751277b0bb9a8dee5bf5a6f7b19355930`
+
+## Build from source and credits
 
 Run `bash tools/build.sh` with devkitA64, the Ounce Switch 2 SDK, and their Switch/Switch 2 portlibs installed. `DEVKITPRO` defaults to `/opt/devkitpro`. The build output is `dist/NS2xN64.nro`; use `NS64_BUNDLED_SOURCES=1` to build from the checksum-verified archives included in the source kit without Git fetches. Run `bash tools/test.sh` for ROM/SMB parser and audio unit tests. See [DEVELOPMENT.md](DEVELOPMENT.md) for diagnostic/SMB testing.
 
@@ -81,10 +155,18 @@ Run `bash tools/build.sh` with devkitA64, the Ounce Switch 2 SDK, and their Swit
 - [ParaLLEl-N64](https://github.com/libretro/parallel-n64/tree/c994dee138110a7386e3539d94222c14730a2a50), including the Glide64 renderer.
 - [libsmb2](https://github.com/sahlberg/libsmb2) for signed network reads.
 - Open Sans is an unmodified font asset with its own license under `assets/fonts/`.
-- NS2xN64 frontend is GPL-2.0-or-later; bundled components retain their original licenses. Not affiliated with Nintendo.
+- Open-source contributions from the upstream projects and Switch 2 homebrew community.
 
-## Support
+Maintained by **blueshockz47 / SwitchNest**. This is an independent homebrew project and is not affiliated with Nintendo.
+
+## License
+
+The NS2xN64 frontend is licensed under **GPL-2.0-or-later**. See the [GNU General Public License](LICENSE). Bundled cores, libraries, cheat data and font assets retain their respective licenses and notices. Consult the corresponding source kit and build instructions.
+
+## Support the project
+
+If you enjoy NS2xN64-Enhanced and would like to support continued development:
 
 [![Buy me a coffee on Ko-fi](https://img.shields.io/badge/Ko--fi-Buy%20me%20a%20coffee-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/blueshockz47)
 
-Support is optional. Thanks for trying NS2xN64!
+Support is optional. Thank you for trying NS2xN64!
