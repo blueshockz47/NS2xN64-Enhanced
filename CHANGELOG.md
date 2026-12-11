@@ -31,3 +31,8 @@
 - Enlarge artwork in List and Grid without stretching or cropping.
 - Add signed SMB downloads and missing-only downloads under Settings → NAS / SMB.
 - Preserve original PNGs under /roms/n64/covers/, including subfolders. Protect manually installed or edited covers and report progress, errors and cancellation.
+
+## v1.0.1-ART4 (hardware-test preview)
+
+- Remove the 512 MiB total per SMB cover download run.
+- Check free SD space for each cover, reserve 32 MiB when measurable, and keep completed covers if the card runs low or the user cancels.

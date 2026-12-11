@@ -1,6 +1,6 @@
-# NS2x Universal Artwork · N64 ART3 preview
+# NS2x Universal Artwork · N64 ART4 preview
 
-ART3 is a hardware-test build. The published v1.0.0-Stable tag and release are unchanged. The application NRO uses the same folder and leaves settings, saves and save states in place. If needed, put back the Stable NRO without replacing the app directory.
+ART4 is a hardware-test build. The published v1.0.0-Stable tag and release are unchanged. The application NRO uses the same folder and leaves settings, saves and save states in place. If needed, put back the Stable NRO without replacing the app directory.
 
 ## Setup
 
@@ -19,8 +19,7 @@ Open Settings with Y and go to NAS / SMB. Save working SMB credentials before st
 The downloads preserve the original PNG bytes and folder hierarchy (for example
 /roms/n64/covers/Region/Mario Kart 64 (USA).png). They do not download ROMs,
 use HTTP, or write to the NAS. Existing manually installed or edited covers are
-kept. B cancels the job; completed PNGs remain usable offline. Each run can
-write up to 512 MiB. A later Missing run can pick up where it stopped.
+kept. B cancels the job; completed PNGs remain usable offline. There is no per-run byte cap. Downloads stop when the next cover would leave less than 32 MiB free on the card. A later Missing run can pick up where it stopped.
 
 ## Bounds and reuse
 
@@ -32,4 +31,4 @@ write up to 512 MiB. A later Missing run can pick up where it stopped.
 
 ## Verification
 
-Run tools/test-artwork.sh with host libpng and libcurl installed. It exercises URL encoding, redirects, file limits, nested lookup, missing artwork, cache restart/expiry/refresh, replacement and cancellation with synthetic images served on loopback. The signed SMB fixture and host test exercise the pinned libsmb2 path, including real nested cover reads. See DEVELOPMENT.md for host linking. tests/artwork_gl_test.cpp exercises the shared GLES shader with the artwork worker and gallery, and tests/gl_refresh_test.cpp checks the existing gameplay rendering path. ART2 displayed both SD and NAS covers on Switch 2. ART3’s new controls, fit and offline storage still require hardware verification.
+Run tools/test-artwork.sh with host libpng and libcurl installed. It exercises URL encoding, redirects, file limits, nested lookup, missing artwork, cache restart/expiry/refresh, replacement and cancellation with synthetic images served on loopback. The signed SMB fixture and host test exercise the pinned libsmb2 path, including real nested cover reads. See DEVELOPMENT.md for host linking. tests/artwork_gl_test.cpp exercises the shared GLES shader with the artwork worker and gallery, and tests/gl_refresh_test.cpp checks the existing gameplay rendering path. ART2 displayed both SD and NAS covers on Switch 2. ART3 saved artwork on Switch 2. ART4 removes the old batch cap; a host test writes past it and exercises the low-space stop.

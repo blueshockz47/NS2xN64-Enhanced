@@ -30,11 +30,12 @@ struct Sources {
     std::string cache_dir, local_dir, legacy_local_dir, cache_scope;
     Reader smb;
     Reader http;
+    std::function<std::optional<uint64_t>(const std::string&)> available_space;
 };
 enum class BatchMode { All, Missing };
 struct BatchReport {
     uint64_t saved=0, kept=0, missing=0, failed=0;
-    bool cancelled=false, unavailable=false, limited=false;
+    bool cancelled=false, unavailable=false, low_space=false;
 };
 Query library_query(std::string platform,std::string rom,std::string platformFolder,bool nas);
 BatchReport download_smb(const Sources&,const std::vector<Query>&,BatchMode,const Cancel&,

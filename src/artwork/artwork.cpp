@@ -17,6 +17,8 @@
 #include <unistd.h>
 #ifdef __SWITCH__
 #include <switch.h>
+#else
+#include <sys/statvfs.h>
 #endif
 
 namespace ns2art {
@@ -243,21 +245,23 @@ static void prune(const std::string& dir,const std::string& keep){
         if(item.path!=keep&&unlink(item.path.c_str())==0){size-=item.bytes;--count;}
     }
 }
-static bool disk_write(const std::string& dir,const std::string& path,const Bytes& bytes,bool replace=true){
+static bool disk_write(const std::string& dir,const std::string& path,const Bytes& bytes,bool replace=true,bool* full=nullptr){
+    if(full)*full=false;
+    const auto write_failed=[&](){if(full&&errno==ENOSPC)*full=true;return false;};
     if(dir.empty())return false;
-    if(mkdir(dir.c_str(),0777)!=0&&errno!=EEXIST)return false;
+    if(mkdir(dir.c_str(),0777)!=0&&errno!=EEXIST)return write_failed();
     struct stat st{};if(lstat(dir.c_str(),&st)!=0||!S_ISDIR(st.st_mode))return false;
     auto tmp=join(dir,".artwork-part-XXXXXX");
-    const auto fd=mkstemp(tmp.data());if(fd<0)return false;
+    const auto fd=mkstemp(tmp.data());if(fd<0)return write_failed();
     size_t pos=0;
     while(pos<bytes.size()){
         const auto n=write(fd,bytes.data()+pos,bytes.size()-pos);
         if(n<0&&errno==EINTR)continue;
-        if(n<=0)break;
+        if(n<=0){if(n<0)write_failed();break;}
         pos+=size_t(n);
     }
-    const bool ready=pos==bytes.size()&&fsync(fd)==0;
-    const bool closed=close(fd)==0;
+    const bool ready=pos==bytes.size()&&(fsync(fd)==0||write_failed());
+    const bool closed=close(fd)==0||write_failed();
     const auto backup=path+".old";
     bool installed=false;
     if(ready&&closed){
@@ -268,7 +272,7 @@ static bool disk_write(const std::string& dir,const std::string& path,const Byte
         if(fsdevTranslatePath(tmp.c_str(),&a,src)==0&&fsdevTranslatePath(path.c_str(),&b,dst)==0&&a&&a==b)
             installed=R_SUCCEEDED(fsFsRenameFile(a,src,dst));
 #else
-        installed=link(tmp.c_str(),path.c_str())==0;
+        installed=link(tmp.c_str(),path.c_str())==0||write_failed();
 #endif
       }else if(rename(tmp.c_str(),path.c_str())==0){installed=true;unlink(backup.c_str());}
       else if(lstat(path.c_str(),&st)==0&&S_ISREG(st.st_mode)){
@@ -335,6 +339,21 @@ static Bytes cover_stamp(const Bytes& data){
                             (unsigned long long)data.size(),(unsigned long long)hash);
     return Bytes(id,id+size);
 }
+static std::optional<uint64_t> sd_space(const std::string& path){
+#ifdef __SWITCH__
+    char normalized[FS_MAX_PATH]{};
+    FsFileSystem* fs=nullptr;
+    s64 free=0;
+    if(fsdevTranslatePath(path.c_str(),&fs,normalized)!=0||!fs)return std::nullopt;
+    if(R_FAILED(fsFsGetFreeSpace(fs,normalized,&free))&&R_FAILED(fsFsGetFreeSpace(fs,"/",&free)))
+        return std::nullopt;
+    return free<0?std::nullopt:std::optional<uint64_t>(free);
+#else
+    struct statvfs space{};
+    if(statvfs(path.c_str(),&space)!=0)return std::nullopt;
+    return uint64_t(space.f_frsize)*space.f_bavail;
+#endif
+}
 BatchReport download_smb(const Sources& s,const std::vector<Query>& queries,BatchMode mode,const Cancel& stop,
                          std::atomic<uint64_t>* completed,std::atomic<uint64_t>* total) {
     BatchReport out;
@@ -354,8 +373,12 @@ BatchReport download_smb(const Sources& s,const std::vector<Query>& queries,Batc
         if(unique.insert(folded).second)list.push_back({&q,std::move(paths)});
     }
     if(total)*total=list.size();
-    uint64_t processed=0,bytes_saved=0;
-    constexpr uint64_t Cap=512ull*1024*1024;
+    uint64_t processed=0;
+    constexpr uint64_t SaveHeadroom=32ull*1024*1024;
+    const auto too_full=[&](const std::string& dir,size_t staged){
+        const auto free=s.available_space?s.available_space(dir):sd_space(dir);
+        return free&&*free<SaveHeadroom+staged;
+    };
     for(const auto& entry:list){
         if(stop)break;
         const auto dir=output_dir(s.local_dir,entry.paths.front());
@@ -394,12 +417,16 @@ BatchReport download_smb(const Sources& s,const std::vector<Query>& queries,Batc
         if(got){
             const auto signature=cover_stamp(bytes);
             if(managed&&previous==signature)++out.kept;
-            else if(bytes.size()>Cap-bytes_saved){out.limited=true;break;}
             else if(managed&&(!disk_read(dest,original)||cover_stamp(original)!=previous))++out.kept;
-            else if(!stop&&disk_write(dir,dest,bytes,managed)){
-                ++out.saved;bytes_saved+=bytes.size();
-                if(ensure_folder(s.cache_dir)&&ensure_folder(marks))disk_write(marks,marker,signature);
-            }else if(!stop)++out.failed;
+            else if(!stop){
+                if(too_full(dir,bytes.size())){out.low_space=true;break;}
+                bool full=false;
+                if(disk_write(dir,dest,bytes,managed,&full)){
+                    ++out.saved;
+                    if(ensure_folder(s.cache_dir)&&ensure_folder(marks))disk_write(marks,marker,signature);
+                }else if(full||too_full(dir,bytes.size())){out.low_space=true;break;}
+                else ++out.failed;
+            }
         }else if(bad||out.unavailable)++out.failed;
         else ++out.missing;
         if(completed)*completed=++processed;

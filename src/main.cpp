@@ -1183,7 +1183,7 @@ int main(){
      const std::string summary=std::to_string(coverReport.saved)+" saved, "+std::to_string(coverReport.kept)+
        " kept, "+std::to_string(coverReport.missing)+" not found, "+std::to_string(coverReport.failed)+" failed.";
      settingsMsg=q.cancel?"Cancelled. "+summary:!q.ok?"Could not start the cover download.":
-         coverReport.unavailable?"SMB unavailable. "+summary:coverReport.limited?"512 MiB limit reached. "+summary:
+         coverReport.unavailable?"SMB unavailable. "+summary:coverReport.low_space?"Low SD space. "+summary:
          nasScanFailed?"NAS ROM scan incomplete. "+summary:summary;
      gfx::begin();settings(draft,settingsPage,setting,settingsMsg,showMapping);gfx::present();svcSleepThread(15000000);continue;
    }

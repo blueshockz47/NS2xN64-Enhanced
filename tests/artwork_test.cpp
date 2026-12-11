@@ -3,6 +3,7 @@
 #include <cassert>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <curl/curl.h>
 #include <filesystem>
 #include <fstream>
@@ -194,6 +195,47 @@ int main(int argc,char** argv){
         check(await(loader),224);
     }
     puts("PASS: SMB-only batch to user SD, exact originals, offline reuse, deduplication, protected edits, refresh and cancellation");
+    {
+        auto sources=make();
+        sources.local_dir=(root/"limited-space").string();
+        sources.cache_dir=(root/"limited-marks").string();
+        sources.smb=[&](auto&,auto& out,const auto&){out=png;return Fetch::Found;};
+        constexpr uint64_t headroom=32ull*1024*1024;
+        unsigned probes=0;
+        sources.available_space=[&](const std::string&) -> std::optional<uint64_t> {
+            // Enough for the first cover, one byte too little for the next staging file.
+            return headroom+png.size()-(probes++!=0);
+        };
+        std::atomic<uint64_t> done{0},total{0};
+        const std::vector<Query> batch={{"n64","First.z64","Nintendo 64"},{"n64","Second.z64","Nintendo 64"}};
+        auto report=download_smb(sources,batch,BatchMode::Missing,stop,&done,&total);
+        assert(report.saved==1&&report.low_space&&report.failed==0&&done==1&&total==2);
+        assert(from(root/"limited-space"/"First.png")==png&&!fs::exists(root/"limited-space"/"Second.png"));
+        assert(std::distance(fs::directory_iterator(root/"limited-space"),fs::directory_iterator{})==1);
+        sources.available_space=[](const std::string&) -> std::optional<uint64_t> {return 1024ull*1024*1024;};
+        report=download_smb(sources,batch,BatchMode::Missing,stop,&done,&total);
+        assert(!report.low_space&&report.saved==1&&report.kept==1&&done==2&&total==2);
+        assert(from(root/"limited-space"/"Second.png")==png);
+        puts("PASS: staged-size and save-space guard stops safely and Missing resumes without rewriting");
+    }
+    if(std::getenv("ARTWORK_LARGE_BATCH")){
+        assert(get("/large.png")==Fetch::Found);
+        const uint64_t bytes=payload.size(), oldLimit=512ull*1024*1024;
+        const unsigned count=oldLimit/bytes+2;
+        auto sources=make();
+        sources.local_dir=(root/"large-batch").string();
+        sources.cache_dir=(root/"large-batch-marks").string();
+        sources.smb=[&](auto&,auto& out,const auto&){out=payload;return Fetch::Found;};
+        std::vector<Query> batch;
+        for(unsigned i=0;i<count;i++)batch.push_back({"n64","Cover"+std::to_string(i)+".z64","Nintendo 64"});
+        const auto report=download_smb(sources,batch,BatchMode::Missing,stop);
+        assert(report.saved==count&&!report.low_space&&!report.failed);
+        uint64_t actual=0;
+        for(const auto& item:fs::directory_iterator(root/"large-batch"))actual+=item.file_size();
+        assert(actual==bytes*count&&actual>oldLimit);
+        fs::remove_all(root/"large-batch");
+        printf("PASS: single batch saved %u original PNGs (%llu bytes), over the former 512 MiB cap\n",count,(unsigned long long)actual);
+    }
     curl_global_cleanup();
     puts("PASS: large 9+ MiB HTTP PNG, Adam7 equivalence, compact thumbnail and errors; PNG limits, encoded HTTP, blocked redirects, nested SMB fallback, cache restart/TTL/offline refresh, local priority, and worker cancellation");
 }
