@@ -24,11 +24,28 @@ int main(){
  assert(restored.size()==1&&restored[0]=="0123456789abcdef");
  assert(unlink(prefs.c_str())==0&&unlink(list.c_str())==0);
  const auto presentation=std::string(dir)+"/presentation.mode";
- auto v=ns64::readPresentation(presentation);assert(!v.alt2x&&!v.altFull&&v.motion);
+ auto v=ns64::readPresentation(presentation);assert(!v.altScale&&!v.altFull&&v.motion);
  assert(ns64::writePresentation(presentation,{false,true,false}));
- v=ns64::readPresentation(presentation);assert(!v.alt2x&&v.altFull&&!v.motion);
+ v=ns64::readPresentation(presentation);assert(!v.altScale&&v.altFull&&!v.motion);
  assert(ns64::writePresentation(presentation,{true,false,true}));
- v=ns64::readPresentation(presentation);assert(v.alt2x&&!v.altFull&&v.motion);
+ v=ns64::readPresentation(presentation);assert(v.altScale&&!v.altFull&&v.motion);
+ assert(ns64::writePresentation(presentation,{4,true,false}));
+ v=ns64::readPresentation(presentation);assert(v.altScale==4&&v.altFull&&!v.motion);
+ assert(!ns64::writePresentation(presentation,{5,false,true})&&ns64::readPresentation(presentation).altScale==4);
+ const auto theme=std::string(dir)+"/theme.mode",quality=std::string(dir)+"/audio-quality.mode";
+ assert(ns64::readTheme(theme)==0&&ns64::readHighAudio(quality));
+ for(unsigned i=0;i<ns64::themes.size();++i)assert(ns64::writeTheme(theme,i)&&ns64::readTheme(theme)==i);
+ assert(!ns64::writeTheme(theme,4)&&ns64::readTheme(theme)==3);
+ assert(ns64::writeHighAudio(quality,false)&&!ns64::readHighAudio(quality));
+ assert(ns64::writeHighAudio(quality,true)&&ns64::readHighAudio(quality));
+ assert(unlink(theme.c_str())==0&&unlink(quality.c_str())==0);
+ for(auto high:{ns64::Display::HD720,ns64::Display::HD960,ns64::Display::HD1080}){
+   assert(ns64::writeDisplay(d,high)&&ns64::readDisplay(d)==high);
+   auto sz=ns64::game_surface(high);
+   auto vp=ns64::viewport(high,sz.w,sz.h);
+   assert(sz.w*3==sz.h*4&&vp.x==160&&vp.w==960&&vp.h==720);
+ }
+ assert(ns64::writeDisplay(d,ns64::Display::Original));
  const auto controls=std::string(dir)+"/controls.mode";
  assert(ns64::readControls(controls)==ns64::defaultControls);
  auto bindings=ns64::defaultControls;bindings[0]=2;

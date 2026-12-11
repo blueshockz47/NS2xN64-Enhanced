@@ -44,12 +44,12 @@ static bool store(const std::string& path,const std::string& value){
 Display readDisplay(const std::string& path){
  std::string data;
  if(!readBounded(path,data))return Display::Original;
- if(data=="full2x\n")return Display::Full2x;
- if(data=="performance\n")return Display::Performance;
+ for(unsigned i=0;i<renderModes.size();++i)
+   if(data==renderModes[i].key)return static_cast<Display>(i);
  return Display::Original;
 }
 bool writeDisplay(const std::string& path,Display mode){
- return store(path,mode==Display::Full2x?"full2x\n":mode==Display::Performance?"performance\n":"original\n");
+ return static_cast<unsigned>(mode)<renderModes.size()&&store(path,render_mode(mode).key);
 }
 bool readAutoJit(const std::string& path){
  std::string data;return !readBounded(path,data)||data!="safe\n";
@@ -86,11 +86,26 @@ bool writeList(const std::string& path,const std::vector<std::string>& values){
 }
 Presentation readPresentation(const std::string& path){
  std::string data;
- if(!readBounded(path,data)||data.size()!=4||data[3]!='\n'||data.substr(0,3).find_first_not_of("01")!=std::string::npos)return {};
- return {data[0]=='1',data[1]=='1',data[2]=='1'};
+ if(!readBounded(path,data)||data.size()!=4||data[3]!='\n'||data[0]<'0'||
+    unsigned(data[0]-'0')>=parallelModes.size()||data.substr(1,2).find_first_not_of("01")!=std::string::npos)return {};
+ return {unsigned(data[0]-'0'),data[1]=='1',data[2]=='1'};
 }
 bool writePresentation(const std::string& path,Presentation p){
- return store(path,std::string{p.alt2x?'1':'0',p.altFull?'1':'0',p.motion?'1':'0','\n'});
+ return p.altScale<parallelModes.size()&&store(path,std::string{char('0'+p.altScale),p.altFull?'1':'0',p.motion?'1':'0','\n'});
+}
+unsigned readTheme(const std::string& path){
+ std::string data;
+ if(!readBounded(path,data)||data.size()!=2||data[1]!='\n'||data[0]<'0'||unsigned(data[0]-'0')>=themes.size())return 0;
+ return unsigned(data[0]-'0');
+}
+bool writeTheme(const std::string& path,unsigned theme){
+ return theme<themes.size()&&store(path,std::string{char('0'+theme),'\n'});
+}
+bool readHighAudio(const std::string& path){
+ std::string data;return !readBounded(path,data)||data!="linear\n";
+}
+bool writeHighAudio(const std::string& path,bool high){
+ return store(path,high?"cubic\n":"linear\n");
 }
 Controls readControls(const std::string& path){
  std::string data;

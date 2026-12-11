@@ -48,3 +48,10 @@ still permits only returning to the library, and patched-session state
 restrictions remain intact. No core, clock, saves, or controls changed.
 
 The `VERSION` file sets the KaiHEN tile version. Verify the resulting NRO metadata with `python3 tests/release_metadata_test.py dist/NS2xN64.nro`.
+
+
+## Render and audio refresh checks
+
+- ParaLLEl host harness: `--alt-display-1fit` to `--alt-display-5fit`, or corresponding `full` variants. Options are ordered by internal resolution. Mupen host harness: `--hd720`, `--hd960`, or `--hd1080`.
+- `tests/gl_refresh_test.cpp` uses real GLES framebuffer setup and reads back representative scene and UI pixels. It covers framebuffer allocation and both presentation paths, but does not benchmark console FPS.
+- `tools/test.sh` includes the audio batch-continuity, tone-error, output-rate and old/new preference coverage.

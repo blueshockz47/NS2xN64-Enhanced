@@ -31,11 +31,11 @@ NS2xN64-Enhanced combines two Nintendo 64 emulator cores in one native Switch 2 
 | Feature | Description |
 | --- | --- |
 | Dual emulator cores | ParaLLEl-N64 + Glide64 (default), or Mupen64Plus-Next + GLideN64. |
-| Liquid Glass interface | GBX-style library and pause menu, animated XMB background, list and grid views. |
+| Liquid Glass interface | GBX-style library and pause menu, four themes, animated XMB background, list and grid views. |
 | Game library | All Games, Favourites, Recent and NAS tabs, with search. |
-| Graphics | Selectable render resolution, aspect-fit or fullscreen display. |
+| Graphics | Five internal render sizes per core up to 1440×1080, aspect-fit or fullscreen display. |
 | CPU and performance | Auto ARM64 JIT where supported, safe interpreter fallback, optional FPS counter. |
-| Audio | Stereo output, resampling, regional timing and live mute controls. |
+| Audio | Stereo output, cubic or linear resampling, regional timing and live mute controls. |
 | Save states | Ten slots per cartridge and core, with integrity checks and recovery. |
 | Offline cheats | 6,256 supported entries across 528 ROM identities; no internet required. |
 | Controllers | Configurable button mapping and two-player sideways Joy-Con support for compatible games. |
@@ -55,7 +55,7 @@ NS2xN64-Enhanced combines two Nintendo 64 emulator cores in one native Switch 2 
 1. Obtain the v1.0.0-Stable install ZIP from the release kit or the [Releases page](https://github.com/blueshockz47/NS2xN64-Enhanced/releases) once published.
 2. Back up your existing SD app folder, saves and settings.
 3. Extract the install ZIP and merge its `switch/` folder into the root of your microSD card. Replace only the matching application NRO; retain user files.
-4. Place your N64 games in `/switch/NS2xN64/roms/n64/`.
+4. Place your N64 games in `/roms/n64/`.
 5. Launch **NS2xN64** through KaiHEN.
 6. Select a game with **A**, then choose **A · Launch game** for SD or **X · Launch game** for NAS.
 
@@ -64,8 +64,6 @@ Archive obsolete preview NROs away from the SD card to avoid duplicate app tiles
 ```text
 /switch/NS2xN64/
 ├── NS2xN64.nro
-├── roms/
-│   └── n64/
 ├── saves/
 ├── lab-saves/
 ├── states/
@@ -105,11 +103,12 @@ Open **NAS → Y Settings** (or **Y → L** from the SD library). Enter the NAS 
 
 ## Settings
 
-- **General → Game Display:** **ParaLLEl-N64 + Glide64** defaults to **1× (320×240), 4:3**. Choose **Render resolution → 2×** for a real 640×480 render target. **Fullscreen** is separate and stretches either resolution to fill the screen. An existing explicit core preference is kept. **Mupen64Plus-Next + GLideN64** remains selectable and supports Performance (320×240), Original (640×480), and Full Screen 2× (1280×960). Changes take effect at the next launch.
+- **General → Render resolution:** Both cores support **320×240, 640×480, 960×720, 1280×960 and 1440×1080** internal targets. This does not change the console's output resolution. ParaLLEl defaults to 320×240, Mupen to 640×480. Normal presets retain 4:3; ParaLLEl has a separate Fullscreen toggle, and Mupen keeps its legacy stretched 1280×960 preset. Changes apply at the next launch. Drop to 640×480 or 320×240 if a title slows down. If an allocation fails the app retries at the core's default.
 - **General → Emulation:** Auto JIT checks availability using the installed loader's supported API; Safe interpreter stays available. Pause to see the active CPU mode and emulation pace. No loader or firmware changes are performed.
 - **General → Interface / FPS counter:** Off by default. When on, it reports how many game video frames the core submits per second. It does not force the game to run at 60 FPS.
 - **General → Interface / Moving XMB waves:** On by default; turn motion off in Display for a static background.
-- **Audio:** Stereo is on by default and can be muted. Regional tempo is preserved. The front end resamples to the console's reported rate (normally 48 kHz) and primes six 512-frame blocks.
+- **General → Glass theme:** Prism Violet (original), Glacier Blue, Emerald Glass and Amber Glass. The theme applies immediately to the library and in-game overlays, not to gameplay colors.
+- **Audio → Audio resampler:** High uses bounded cubic interpolation for upsampling and is the default. Standard restores the previous linear behavior. Equal-rate PCM is passed through unchanged. Stereo, regional tempo and queue size are unchanged.
 - **Controllers:** Use **Button mapping** to reassign N64 A, B, Z, L, R and Start, or press **X** there to restore defaults. The layout applies to both players without changing library buttons. Choose **Pair Two Joy-Con** and press **SL + SR** on each sideways Joy-Con. Only games with built-in local multiplayer use the second controller. The app maps each analog stick independently. On a single Joy-Con, hold **SL + SR** and click the stick to pause. To use the C buttons, hold the stick click and use the face buttons.
 
 ParaLLEl uses the existing `switch/NS2xN64/lab-saves/` slot. Mupen continues to use `saves/`. Choosing a core never migrates or deletes the other core's saves.
@@ -134,7 +133,7 @@ Place `<exact cartridge filename>.patch` in `switch/NS2xN64/patches/` (also work
 
 **v1.0.0-Stable — release kit prepared.**
 
-The stable rebuild preserves the GBX Menu gameplay code, core pins, defaults and save paths. Native AArch64 compilation, NRO packaging, KaiHEN title/version checks and automated regression tests passed.
+The refreshed kit preserves the core pins, default resolution and save paths. Its gameplay presentation skips UI-only work when there is no overlay, without changing the emulated game rate. Native AArch64 compilation, NRO packaging, KaiHEN title/version checks and automated regression tests passed.
 
 The repository verification record still calls for a final physical-console smoke test of this release kit, including real NAS and two-player checks if those features are announced. The GitHub release is not confirmed as published. Game compatibility and performance vary; a universal 60 FPS guarantee is not claimed.
 
@@ -144,7 +143,7 @@ The repository verification record still calls for a final physical-console smok
 
 NRO SHA-256:
 
-`40f8eceb4246889dff692454722e9d4751277b0bb9a8dee5bf5a6f7b19355930`
+`19795d83a0fcf9be8b5c892407e107f3cb60bdc38abda31c268c341569e5a0b4`
 
 ## Build from source and credits
 

@@ -2,6 +2,7 @@
 #include "audio_stream.h"
 #include <cassert>
 #include <cstdio>
+#include <cmath>
 #include <vector>
 using ns2ui::AudioStream;
 static void drain(AudioStream& a,std::vector<int16_t>& data){
@@ -34,7 +35,49 @@ static Run cadence(unsigned fps){
  assert(running&&emulated==fps*5&&produced+a.pending()==frames-1);
  return {produced+a.pending(),empty,a.overflow()};
 }
+static std::vector<int16_t> upsample(const std::vector<int16_t>& src,bool high,bool split){
+ AudioStream a; assert(a.start(44100,48000,high));
+ std::vector<int16_t> out;
+ for(size_t i=0;i<src.size()/2;){
+   const auto block=std::min(src.size()/2-i,split?(i*19%307+1):size_t(500));
+   a.add(src.data()+2*i,block);drain(a,out);i+=block;
+ }
+ assert(a.overflow()==0);
+ return out;
+}
+static void refresh_audio(){
+ constexpr double pi=3.14159265358979323846;
+ for(unsigned hz:{1000u,4000u,8000u}){
+   std::vector<int16_t> tone;
+   for(int i=0;i<8192;++i){
+     int16_t v=std::lround(16000*std::sin(2*pi*hz*i/44100.));
+     tone.push_back(v);tone.push_back(-v);
+   }
+   const auto high=upsample(tone,true,false),linear=upsample(tone,false,true);
+   assert(high==upsample(tone,true,true));
+   assert(high.size()/2==((8192ull-2)*48000+44099)/44100);
+   double h=0,l=0;
+   for(size_t i=6;i<high.size()/2;++i){
+     const double ideal=16000*std::sin(2*pi*hz*i/48000.);
+     h+=std::pow(high[2*i]-ideal,2);l+=std::pow(linear[2*i]-ideal,2);
+     assert(high[2*i]==-high[2*i+1]);
+   }
+   assert(h<l*.72);
+   std::printf("Cubic vs linear at %u Hz: %.1f%% of linear RMS error\n",hz,100*std::sqrt(h/l));
+ }
+ AudioStream a;
+ const std::vector<int16_t> steps{32767,-32768,-32768,32767,32767,-32768,32767,-32768,-32768,32767};
+ assert(a.start(48000,48000,true));a.add(steps.data(),steps.size()/2);
+ std::vector<int16_t> exact;drain(a,exact);assert(exact==steps);
+ assert(a.start(44100,48000,true));a.add(steps.data(),steps.size()/2);
+ std::vector<int16_t> steep;drain(a,steep);assert(!steep.empty()&&steep.front()==32767);
+ // High-quality mode is also bit-equivalent to the standard for downsampling.
+ AudioStream b;assert(a.start(48000,44100,true)&&b.start(48000,44100,false));
+ a.add(steps.data(),steps.size()/2);b.add(steps.data(),steps.size()/2);
+ std::vector<int16_t> down1,down2;drain(a,down1);drain(b,down2);assert(down1==down2);
+}
 int main(){
+ refresh_audio();
  AudioStream a,b;
  assert(!a.start(0,48000));
  assert(a.start(44100,48000)&&b.start(44100,48000));

@@ -14,6 +14,7 @@ for line in ('showStates=false;pauseRow=ns64::ExitGame;',
  assert line in s
 code=r'''
 #include "pause_menu.h"
+#include "display.h"
 #include "header_layout.h"
 #include <algorithm>
 #include <cassert>
@@ -21,9 +22,9 @@ code=r'''
 #include <string>
 #include <vector>
 constexpr unsigned aqua=1,white=2,lilac=3,muted=4;
-static bool activeAlt=false,patchSession=false,stateFault=false,soundOn=true,showFps=false;
-static const struct {bool alt2x=false;} presentation;
-static const char* mode_label(){return "1x";}
+static bool patchSession=false,stateFault=false,soundOn=true,showFps=false;
+static const auto runMode=ns64::Display::Original;
+// Runtime mode injected for layout test.
 static const char* cpu_status(){return "Auto";}
 static unsigned opacity(unsigned c,unsigned){return c;}
 namespace gfx {

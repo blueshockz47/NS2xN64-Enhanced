@@ -1,15 +1,19 @@
-# v1.0.0-Stable verification
+# v1.0.0-Stable refresh verification
 
-- **Native build: PASS.** Fresh AArch64 link and NRO packaging with devkitA64 GCC 15.2.0, libounce 20261127, OunceVK 20261123.1, libkaihen 20261201.1, and CMake 4.5.1. Built offline from the checksum-verified bundled source snapshots.
-- **KaiHEN metadata: PASS.** Title `NS2xN64`, version `v1.0.0-Stable`, existing author `SwitchNest`, original icon. The offline catalog and entire RomFS match the previous GBX Menu build byte for byte.
-- **Binary comparison: PASS.** The executable image matches the preserved GBX Menu preview except for two copies of the 20-byte build ID. The tile metadata changed as intended. No gameplay or save code changed.
-- **NRO SHA-256:** `40f8eceb4246889dff692454722e9d4751277b0bb9a8dee5bf5a6f7b19355930`
-- **Previous preview preserved:** frontend checkpoint `fc94139b53995dc4cdbbad7900f5852fd9865382`; preview NRO SHA-256 `4b2780f176c013fcda53e4848c752030675ac06fadaba88ce45a73819d33b537`.
-- **Limitations:** The pinned upstream core emitted existing compile warnings (macro redefinition and discarded const qualifier). No physical Switch 2, real NAS, or pairing test was run for this kit.
+- **Native build and packaging:** PASS. Fresh AArch64 link with devkitA64 GCC 15.2.0, libounce 20261127, OunceVK 20261123.1 and libkaihen 20261201.1, from the pinned bundled sources. The NRO keeps its original icon, SwitchNest author, RomFS contents, and `v1.0.0-Stable` display version.
+- **Both host cores:** PASS. The original diagnostic cartridge launched three times at each added target (960×720, 1280×960 and 1440×1080), for 18 launches. Each run produced 180 video callbacks and audio. These host cores used software OpenGL ES on Linux; the test does not verify physical-console FPS or switch-specific JIT.
+- **Renderer:** PASS. Real OpenGL ES framebuffer allocation, five resolutions in fit and fullscreen, gameplay presentation pixel parity, and four distinct colors rendered for both background and panels.
+- **Audio:** PASS. Chunking invariance, native-rate bit-exactness, legacy standard mode, PAL/NTSC timing and bounded sample tests. ASan/UBSan audio regression passed. With synthetic 44.1→48 kHz tones, cubic produced 17.9%, 36.4% and 25.2% of the linear algorithm's RMS error at 1, 4 and 8 kHz, respectively. No console speaker or underrun measurements were performed.
+- **Save safety:** PASS. Both real host cores wrote and restored slots 1 and 10, preserved cartridge RAM, rejected corruption, and reopened a saved slot after core shutdown. Existing paths and slot metadata are unchanged.
+- **Previous kit retained:** prior source `28fef2203a3687d8eb512a6e96e19d9827edf621`; prior NRO SHA-256 `40f8eceb4246889dff692454722e9d4751277b0bb9a8dee5bf5a6f7b19355930`.
+- **Refreshed NRO SHA-256:** `19795d83a0fcf9be8b5c892407e107f3cb60bdc38abda31c268c341569e5a0b4`.
 
-## Automated results
+## Host regression output
 
 ```text
+Cubic vs linear at 1000 Hz: 17.9% of linear RMS error
+Cubic vs linear at 4000 Hz: 36.4% of linear RMS error
+Cubic vs linear at 8000 Hz: 25.2% of linear RMS error
 Audio: phase continuity, FIFO bounds, non-destructive retry, NTSC/PAL cadence and simulated one- and two-frame stalls passed
 ROM byte orders, save identity, and SMB input guardrails PASS
 Saved display modes, full-screen geometry, native text scale, and validated SMB config PASS
@@ -20,17 +24,40 @@ GLideN64 textured rectangles, safe uniform bounds, and JIT reserve/fallback/clea
 Offline catalog revision isolation, valid Mario Kart USA codes, and gameplay mapping passed
 Ten state slots, isolation, checksums, failed-import protection and interrupted-overwrite recovery passed
 PASS: real N64 pause drawing, 20 focus/guard cases, live settings blocked on state fault
+PASS: real GLES framebuffer bounds, fit/full render parity on gameplay fast path, and four distinct rendered themes
+
+Diagnostic cartridge: both real host cores, Render / Audio
+Mupen64Plus-Next cycle 1: 960x720, 180 frames, 131088 audio samples
+Mupen64Plus-Next cycle 2: 960x720, 180 frames, 131088 audio samples
+Mupen64Plus-Next cycle 3: 960x720, 180 frames, 131088 audio samples
+Mupen64Plus-Next cycle 1: 1280x960, 180 frames, 131088 audio samples
+Mupen64Plus-Next cycle 2: 1280x960, 180 frames, 131088 audio samples
+Mupen64Plus-Next cycle 3: 1280x960, 180 frames, 131088 audio samples
+Mupen64Plus-Next cycle 1: 1440x1080, 180 frames, 131088 audio samples
+Mupen64Plus-Next cycle 2: 1440x1080, 180 frames, 131088 audio samples
+Mupen64Plus-Next cycle 3: 1440x1080, 180 frames, 131088 audio samples
+ParaLLEl-N64 cycle 1: 960x720, 180 frames, 132978 audio samples
+ParaLLEl-N64 cycle 2: 960x720, 180 frames, 132978 audio samples
+ParaLLEl-N64 cycle 3: 960x720, 180 frames, 132978 audio samples
+ParaLLEl-N64 cycle 1: 1280x960, 180 frames, 132978 audio samples
+ParaLLEl-N64 cycle 2: 1280x960, 180 frames, 132978 audio samples
+ParaLLEl-N64 cycle 3: 1280x960, 180 frames, 132978 audio samples
+ParaLLEl-N64 cycle 1: 1440x1080, 180 frames, 132978 audio samples
+ParaLLEl-N64 cycle 2: 1440x1080, 180 frames, 132978 audio samples
+ParaLLEl-N64 cycle 3: 1440x1080, 180 frames, 132978 audio samples
+
+Save-state restart diagnostics
+ParaLLEl-N64: slots 1 and 10 restored RDRAM, preserved cartridge RAM, and rejected corruption.
+Mupen64Plus-Next: slots 1 and 10 restored RDRAM, preserved cartridge RAM, and rejected corruption.
+ParaLLEl-N64: saved slot reopened after complete core shutdown and restart.
+Mupen64Plus-Next: saved slot reopened after complete core shutdown and restart.
 ```
 
-Re-run from the project root after the bundled native build:
+## Switch 2 publication check
 
-```sh
-bash tools/test.sh build/mupen-bundled build/romfs/cheats.tsv
-python3 tests/gbx_pause.py
-python3 tests/release_metadata_test.py dist/NS2xN64.nro
-(cd dist && sha256sum -c SHA256SUMS)
-```
+1. Confirm the KaiHEN tile and run a known-good cartridge at the existing default resolution.
+2. On each core, try 1440×1080, then return to the default. Check whether frame pacing and audio stay steady; try 960×720 as a lower-cost quality setting.
+3. Switch between High/Cubic and Standard/Linear in Library Settings → Audio, relaunch the same game, and compare. Open the pause menu and try a spare save slot.
+4. Cycle the themes. Exit to the library, then close and reopen to check preference persistence. Check real NAS and two-player pairing if announcing them.
 
-## Before publishing
-
-Confirm the KaiHEN tile shows the intended title/version. On Switch 2, launch a known-good cartridge using the default core, open the in-game menu, check sound and pause/resume, then save and reload a spare slot and return to the library. Repeat one launch with the alternate core. If NAS or two-player support is part of the announcement, test one real NAS launch and one two-player session. This kit is prepared but not published.
+No physical-console performance/compatibility results or public release are implied by this record.

@@ -50,7 +50,10 @@ static retro_hw_render_callback hw{};
 static retro_system_av_info av{};
 static ns2ui::AudioStream pcm;
 static bool inCore=false,started=false,paused=false;
-static ns64::Display displayMode=ns64::Display::Original;
+static ns64::Display displayMode=ns64::Display::Original,runMode=ns64::Display::Original;
+static bool highAudio=true;
+static unsigned themeIndex=0;
+static std::string themePath,audioQualityPath;
 static std::string smbPath,displayPath,cpuPath;
 static bool showFps=false,soundOn=true,patchSession=false,secondController=false;
 static bool stateFault=false;
@@ -62,7 +65,7 @@ static ns64::Controls controlMap=ns64::defaultControls;
 static ns64::Presentation presentation;
 static float badgeX=0,badgeY=0;
 static ns64::Display game_mode(bool alt){
- return alt?(presentation.alt2x?ns64::Display::Original:ns64::Display::Performance):displayMode;
+ return alt?ns64::parallel_mode(presentation.altScale):displayMode;
 }
 static bool autoJit=true,activeJit=false,kartProfile=false,selectedAlt=true,activeAlt=false;
 static const CoreApi* engine=&primaryCore;
@@ -107,10 +110,10 @@ static bool env(unsigned cmd,void* arg){
      if(key=="parallel-n64-gfxplugin")v.value="glide64";
      else if(key=="parallel-n64-rspplugin")v.value="hle";
      else if(key=="parallel-n64-cpucore")v.value=activeJit?"dynamic_recompiler":"cached_interpreter";
-     else if(key=="parallel-n64-screensize")v.value=presentation.alt2x?"640x480":"320x240";
+     else if(key=="parallel-n64-screensize")v.value=ns64::render_mode(runMode).core;
      else if(key=="parallel-n64-virefresh")v.value="auto";
      else if(key=="parallel-n64-alt-map")v.value="enabled";
-   }else v.value=v.key?ns64::coreOption(v.key,displayMode,activeJit,kartProfile):nullptr;
+   }else v.value=v.key?ns64::coreOption(v.key,runMode,activeJit,kartProfile):nullptr;
    return v.value!=nullptr;
  }
  case RETRO_ENVIRONMENT_SET_HW_RENDER:{
@@ -146,11 +149,11 @@ static void audio_off(){
 }
 static void audio_on(){
  if(!soundOn)return;
- pcm.start(static_cast<uint32_t>(av.timing.sample_rate),ns64::outputAudioFallback);
+ pcm.start(static_cast<uint32_t>(av.timing.sample_rate),ns64::outputAudioFallback,highAudio);
 #ifdef __SWITCH__
  if(R_FAILED(audoutInitialize()))return;
  if(audoutGetChannelCount()!=2||audoutGetPcmFormat()!=PcmFormat_Int16||
-    !pcm.start(static_cast<uint32_t>(av.timing.sample_rate),audoutGetSampleRate())){audoutExit();return;}
+    !pcm.start(static_cast<uint32_t>(av.timing.sample_rate),audoutGetSampleRate(),highAudio)){audoutExit();return;}
  std::fill(std::begin(busy),std::end(busy),false);audioOn=true;playing=false;
 #endif
 }
@@ -218,7 +221,11 @@ static bool boot(std::vector<uint8_t>& rom,const std::string& name,const ns64::C
  if(!ns64::normalize(rom.data(),rom.size()))return false;
  gameKey=ns64::game_id(rom.data(),rom.size());
  if(patch&&patch->id!=gameKey)return false;
- if(!gfx::configure_game(game_mode(selectedAlt),selectedAlt&&presentation.altFull))return false;
+ runMode=game_mode(selectedAlt);
+ if(!gfx::configure_game(runMode,selectedAlt&&presentation.altFull)){
+   runMode=selectedAlt?ns64::Display::Performance:ns64::Display::Original;
+   if(!gfx::configure_game(runMode,selectedAlt&&presentation.altFull))return false;
+ }
  patchSession=patch!=nullptr;
  activeAlt=selectedAlt;
  engine=activeAlt?&parallelCore:&primaryCore;
@@ -339,24 +346,12 @@ static bool local_read(const std::string& path,Queue& q){
  }fclose(f);return ok&&!q.cancel;
 }
 static bool load_config(ns2smb::Config& c){return ns64::readSmb(smbPath,c);}
-static const char* mode_label(){
- switch(displayMode){
- case ns64::Display::Full2x:return "Full Screen 2x";
- case ns64::Display::Performance:return "Performance";
- default:return "Original 4:3";
- }
-}
-static const char* mode_detail(){
- switch(displayMode){
- case ns64::Display::Full2x:return "1280 x 960. Fills the screen.";
- case ns64::Display::Performance:return "320 x 240. Lower GPU load, 4:3.";
- default:return "640 x 480. Native scale, 4:3.";
- }
-}
 static bool change_mode(int dir){
- constexpr ns64::Display modes[]={ns64::Display::Original,ns64::Display::Performance,ns64::Display::Full2x};
- int i=0;while(i<2&&modes[i]!=displayMode)++i;
- const auto next=modes[(i+3+dir)%3];
+ constexpr ns64::Display modes[]={ns64::Display::Performance,ns64::Display::Original,
+   ns64::Display::HD720,ns64::Display::HD960,ns64::Display::HD1080,ns64::Display::Full2x};
+ constexpr int count=sizeof modes/sizeof modes[0];
+ int i=0;while(i<count-1&&modes[i]!=displayMode)++i;
+ const auto next=modes[(i+count+dir)%count];
  if(!ns64::writeDisplay(displayPath,next))return false;
  displayMode=next;return true;
 }
@@ -408,7 +403,7 @@ static void menu_row(int y,const char* name,const std::string& value,bool select
 }
 static void centered(int,int,int,int,unsigned,const std::string&);
 static constexpr int displayTab=0,audioTab=1,controlsTab=2,nasTab=3;
-enum GeneralRow { CoreChoice,CpuChoice,ResolutionChoice,FullscreenChoice,FpsChoice,MotionChoice };
+enum GeneralRow { CoreChoice,CpuChoice,ResolutionChoice,FullscreenChoice,FpsChoice,MotionChoice,ThemeChoice,GeneralCount };
 static void settings(ns2smb::Config& cfg,int tab,int selected,const std::string& msg,bool mapping=false){
  gfx::panel(0,0,1280,720,0,0x0806129c);
  gfx::panel(218,50,844,620,26,0x282044fc,true);
@@ -430,16 +425,18 @@ static void settings(ns2smb::Config& cfg,int tab,int selected,const std::string&
    menu_row(223,"Emulator core",selectedAlt?"ParaLLEl-N64 + Glide64":"Mupen64Plus-Next + GLideN64",selected==CoreChoice);
    menu_row(269,"CPU engine",autoJit?"Auto JIT (recommended)":"Safe interpreter",selected==CpuChoice);
    gfx::text(268,318,13,aqua,"GAME DISPLAY");
-   menu_row(340,selectedAlt?"Render resolution":names[0],selectedAlt?(presentation.alt2x?"2×  /  640 × 480":"1×  /  320 × 240"):std::string(mode_label())+"  /  "+mode_detail(),selected==ResolutionChoice);
+   menu_row(340,"Render resolution",ns64::render_mode(game_mode(selectedAlt)).label,selected==ResolutionChoice);
    if(selectedAlt)menu_row(386,"Fullscreen",presentation.altFull?"On  /  Fill screen (stretched)":"Off  /  Original 4:3",selected==FullscreenChoice);
    const int interface=selectedAlt?435:389;
    gfx::text(268,interface,13,aqua,"INTERFACE");
    menu_row(interface+22,"FPS counter",showFps?"On  /  Game video frames per second":"Off",selected==FpsChoice);
-   menu_row(interface+68,"Moving XMB waves",presentation.motion?"On":"Off  /  Still background",selected==MotionChoice);
+   menu_row(interface+65,"Moving XMB waves",presentation.motion?"On":"Off  /  Still background",selected==MotionChoice);
+   menu_row(interface+108,"Glass theme",ns64::themes[themeIndex].name,selected==ThemeChoice);
  }else if(tab==audioTab){
    menu_row(222,"Game sound",soundOn?"On  /  Stereo":"Muted",selected==0);
-   gfx::text(273,298,18,muted,"Sound follows the game's original tempo.");
-   gfx::text(273,333,17,muted,"Muting has no effect on game speed or controls.");
+   menu_row(269,"Audio resampler",highAudio?"High  /  Cubic (default)":"Standard  /  Linear",selected==1);
+   gfx::text(273,329,18,muted,"Sound follows the game's original tempo.");
+   gfx::text(273,364,17,muted,"High quality smooths 48 kHz playback when upsampling.");
  }else if(tab==controlsTab){
    if(mapping){
      for(int i=0;i<6;++i)menu_row(209+47*i,ns64::mappedControls[i],ns64::buttonLabels[controlMap[i]],selected==i);
@@ -461,11 +458,11 @@ static void settings(ns2smb::Config& cfg,int tab,int selected,const std::string&
      menu_row(209+(i-1)*47,names[i],value,i==selected);
    }
  }
- gfx::text(261,556,17,lilac,msg,757);
- gfx::panel(260,590,760,1,1,0x8c79b095);
- binding(260,611,166,"A",tab==nasTab||(tab==controlsTab&&!mapping)?"Select":"Change",true);
- binding(450,611,214,"D-pad","Navigate",false,58);
- binding(865,611,155,"B","Back");
+ gfx::text(261,587,17,lilac,msg,757);
+ gfx::panel(260,609,760,1,1,0x8c79b095);
+ binding(260,618,166,"A",tab==nasTab||(tab==controlsTab&&!mapping)?"Select":"Change",true);
+ binding(450,618,214,"D-pad","Navigate",false,58);
+ binding(865,618,155,"B","Back");
 }
 static void pause_menu(int selected,const std::string& title,const std::string& pace,const std::string& status={}){
  gfx::panel(0,0,1280,720,0,0x090619b0);
@@ -477,7 +474,7 @@ static void pause_menu(int selected,const std::string& title,const std::string& 
  centered(925,120,85,19,lilac,"N64");
  gfx::text(269,172,19,white,title,735);
  gfx::text(269,200,16,muted,pace,735);
- gfx::text(269,224,16,aqua,std::string(cpu_status())+"   /   "+(activeAlt?(presentation.alt2x?"ParaLLEl-N64 2×":"ParaLLEl-N64 1×"):mode_label()),735);
+ gfx::text(269,224,16,aqua,std::string(cpu_status())+"   /   "+ns64::render_mode(runMode).label,735);
  gfx::panel(268,249,744,1,1,opacity(lilac,70));
  const char* labels[ns64::PauseCount]={"Resume game","Save / Load State","Game audio","FPS counter","Return to library"};
  for(int i=0;i<ns64::PauseCount;++i){
@@ -705,6 +702,8 @@ static void library(const std::vector<std::string>& list,int tab,int selection,i
 static void init_dirs(){
  savDir=std::string(dataDir)+"/saves";labSaveDir=std::string(dataDir)+"/lab-saves";labSystemDir=std::string(dataDir)+"/lab-system";enginePath=std::string(dataDir)+"/core.mode";sysDir=std::string(dataDir)+"/system";
  optionsPath=std::string(dataDir)+"/options.mode";ns64::readOptions(optionsPath,showFps,soundOn);
+ themePath=std::string(dataDir)+"/theme.mode";themeIndex=ns64::readTheme(themePath);gfx::theme(themeIndex);
+ audioQualityPath=std::string(dataDir)+"/audio-quality.mode";highAudio=ns64::readHighAudio(audioQualityPath);
  controlsPath=std::string(dataDir)+"/controls.mode";controlMap=ns64::readControls(controlsPath);
  presentationPath=std::string(dataDir)+"/presentation.mode";presentation=ns64::readPresentation(presentationPath);gfx::motion(presentation.motion);
  smbPath=std::string(dataDir)+"/smb.conf";displayPath=std::string(dataDir)+"/display.mode";cpuPath=std::string(dataDir)+"/cpu.mode";
@@ -831,6 +830,7 @@ int main(){
    if(tab==2)filter();
  };
  ns64::Pacer pacer;
+ auto lastUiRefresh=steady_clock::time_point{};
  unsigned measured=0,lastPresented=0,fpsFrom=0;int videoFps=-1;unsigned oldHint=0;bool oldPaused=false;std::string pace="Measuring emulation pace...";
  const auto refresh=[&](){
    if(task)return;
@@ -970,8 +970,10 @@ int main(){
      const unsigned showHint=paused||hintMs>=3200?0:hintMs<=2200?255:unsigned((3200-hintMs)*255/1000);
      // No need to redraw or swap a duplicate frame. Changes to the pause
      // overlay and the start hint still update immediately.
-     if(paused||oldPaused!=paused||oldHint!=showHint||lastPresented!=coreFrames){
-       gfx::begin(false);gfx::draw_game();
+     const bool redrawPaused=paused&&(down||menuPress||now>=lastUiRefresh+milliseconds(250));
+     if(redrawPaused||oldPaused!=paused||oldHint!=showHint||lastPresented!=coreFrames){
+       const bool overlay=paused||showHint||(showFps&&videoFps>=0)||patchSession;
+       gfx::begin(false,overlay);gfx::draw_game();
        if(paused&&showStates)state_menu(current,slots,stateSlot,stateStatus);
        else if(paused)pause_menu(pauseRow,current,pace,pauseStatus);
        else{
@@ -979,7 +981,7 @@ int main(){
          if(showFps&&videoFps>=0){gfx::panel(1104,23,147,35,10,0x231b44ed);centered(1104,29,147,16,white,std::to_string(videoFps)+" video FPS");}
          if(patchSession){gfx::panel(26,23,265,35,10,0x231b44ed);gfx::text(39,29,16,aqua,"Patch on / Saves paused",230);}
        }
-       gfx::present();oldHint=showHint;oldPaused=paused;lastPresented=coreFrames;
+       gfx::present();lastUiRefresh=now;oldHint=showHint;oldPaused=paused;lastPresented=coreFrames;
      }
      if(paused)svcSleepThread(10000000);
      continue;
@@ -1066,8 +1068,8 @@ int main(){
          setting=settingsPage==nasTab?1:0;settingsMsg.clear();
        }else if(settingsPage==displayTab){
          const auto move=[&](int direction){
-           setting=(setting+6+direction)%6;
-           if(!selectedAlt&&setting==FullscreenChoice)setting=(setting+6+direction)%6;
+           setting=(setting+GeneralCount+direction)%GeneralCount;
+           if(!selectedAlt&&setting==FullscreenChoice)setting=(setting+GeneralCount+direction)%GeneralCount;
          };
          if(down&HidNpadButton_AnyUp)move(-1);
          if(down&HidNpadButton_AnyDown)move(1);
@@ -1077,9 +1079,14 @@ int main(){
            else if(setting==CpuChoice){if((ok=ns64::writeAutoJit(cpuPath,!autoJit)))autoJit=!autoJit;}
            else if(setting==CoreChoice){if((ok=ns64::writeAltCore(enginePath,!selectedAlt)))selectedAlt=!selectedAlt;}
            else if(setting==FpsChoice){if((ok=ns64::writeOptions(optionsPath,!showFps,soundOn)))showFps=!showFps;}
-           else {
+           else if(setting==ThemeChoice){
+             const unsigned count=ns64::themes.size();
+             const unsigned next=(themeIndex+((down&HidNpadButton_AnyLeft)?count-1:1))%count;
+             if((ok=ns64::writeTheme(themePath,next))){themeIndex=next;gfx::theme(next);}
+           }else {
              auto next=presentation;
-             if(setting==ResolutionChoice)next.alt2x=!next.alt2x;
+             const unsigned count=ns64::parallelModes.size();
+             if(setting==ResolutionChoice)next.altScale=(next.altScale+((down&HidNpadButton_AnyLeft)?count-1:1))%count;
              else if(setting==FullscreenChoice)next.altFull=!next.altFull;
              else next.motion=!next.motion;
              if((ok=ns64::writePresentation(presentationPath,next))){presentation=next;gfx::motion(presentation.motion);}
@@ -1087,9 +1094,11 @@ int main(){
            settingsMsg=ok?(setting<=FullscreenChoice?"Saved. Applies the next time you launch a game.":"Preference saved."):"Could not save this setting.";
          }
        }else if(settingsPage==audioTab){
-         if(down&HidNpadButton_A){
-           const bool ok=ns64::writeOptions(optionsPath,showFps,!soundOn);
-           if(ok)soundOn=!soundOn;
+         if(down&(HidNpadButton_AnyUp|HidNpadButton_AnyDown))setting=1-setting;
+         if(down&(HidNpadButton_A|HidNpadButton_AnyLeft|HidNpadButton_AnyRight)){
+           bool ok=false;
+           if(setting==0){if((ok=ns64::writeOptions(optionsPath,showFps,!soundOn)))soundOn=!soundOn;}
+           else if((ok=ns64::writeHighAudio(audioQualityPath,!highAudio)))highAudio=!highAudio;
            settingsMsg=ok?"Sound preference saved.":"Could not save this setting.";
          }
        }else if(settingsPage==controlsTab){
@@ -1208,8 +1217,12 @@ int main(int argc,char** argv){
    const bool ok=gfx::capture(argv[2]);gfx::end();return ok?0:2;
  }
  const bool testFull=argc==4&&std::string(argv[3])=="--full";
- const bool testPerf=argc==4&&std::string(argv[3])=="--performance";
- displayMode=testFull?ns64::Display::Full2x:testPerf?ns64::Display::Performance:ns64::Display::Original;
+ const std::string_view arg=argc==4?argv[3]:"";
+ const bool testPerf=arg=="--performance";
+ const bool testHd=arg=="--hd720"||arg=="--hd960"||arg=="--hd1080";
+ displayMode=testFull?ns64::Display::Full2x:testPerf?ns64::Display::Performance:
+             arg=="--hd720"?ns64::Display::HD720:arg=="--hd960"?ns64::Display::HD960:
+             arg=="--hd1080"?ns64::Display::HD1080:ns64::Display::Original;
  if(argc==3&&std::string(argv[1])=="--preview"){
    gfx::begin();library({"Sample cartridge 01.z64","Sample cartridge 02.v64","Homebrew test.n64"},0,0,0,"Nintendo 64 library / Cartridge saves stay on SD",nullptr);
    bool ok=gfx::capture(argv[2]);gfx::end();return ok?0:2;
@@ -1218,11 +1231,12 @@ int main(int argc,char** argv){
  const bool testPatch=argc==4&&std::string(argv[3])=="--patch";
  const bool testStates=argc==4&&std::string(argv[3])=="--states-test";
  const bool testAltDisplay=argc==4&&std::string_view(argv[3]).substr(0,14)=="--alt-display-";
- if(argc!=3&&!testFull&&!testPerf&&!testAlt&&!testPatch&&!testAltDisplay&&!testStates)return 2;
+ if(argc!=3&&!testFull&&!testPerf&&!testHd&&!testAlt&&!testPatch&&!testAltDisplay&&!testStates)return 2;
  if(testAltDisplay){
    const auto option=std::string_view(argv[3]).substr(14);
-   if(option!="1fit"&&option!="2fit"&&option!="1full"&&option!="2full")return 2;
-   presentation.alt2x=option.front()=='2';
+   if(option.empty()||option.front()<'1'||unsigned(option.front()-'1')>=ns64::parallelModes.size()||
+      (option.substr(1)!="fit"&&option.substr(1)!="full"))return 2;
+   presentation.altScale=unsigned(option.front()-'1');
    presentation.altFull=option.substr(1)=="full";
  }
  Queue q;if(!local_read(argv[1],q))return 3;

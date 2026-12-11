@@ -18,11 +18,9 @@ inline const char* coreOption(std::string_view key,Display mode=Display::Origina
  if(key=="EnableNativeResTexrects")return kart?"Optimized":"Disabled";
  if(key=="EnableTexCoordBounds")return kart?"True":"False";
  if(key=="EnableCopyColorToRDRAM")return kart?"Async":"Off";
- if(mode==Display::Full2x){
-   if(key=="43screensize")return "1280x960";
-   if(key=="EnableNativeResFactor")return "2";
- }
- if(mode==Display::Performance&&key=="43screensize")return "320x240";
+ if(key=="43screensize")return render_mode(mode).core;
+ if(key=="EnableNativeResFactor")
+   return mode==Display::Full2x||mode==Display::HD960||mode==Display::HD1080?"2":"1";
  struct Option {std::string_view name;const char* value;};
  constexpr Option profile[]={
    {"rdp-plugin","gliden64"},{"rsp-plugin","hle"},

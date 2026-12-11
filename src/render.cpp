@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "render.h"
+#include "theme.h"
 #include <EGL/egl.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -26,7 +27,9 @@ static int gx=1,gy=1,row=0;
 static constexpr int ATLAS=2048;
 static ns64::Display displayMode=ns64::Display::Original;
 static bool fullViewport=false,wavesMove=true;
-static GLint locWave=-1;
+static GLint locWave=-1,locTheme=-1;
+static unsigned themeIndex=0;
+void theme(unsigned index){themeIndex=index<ns64::themes.size()?index:0;}
 static const auto waveStart=std::chrono::steady_clock::now();
 #ifdef NS64_HOST
 static float previewPhase=-1.f;
@@ -74,7 +77,7 @@ bool init(const char* file,int testWidth,int testHeight){
  const char* fs=R"(#version 300 es
  precision highp float;in vec2 uv;in vec2 local;out vec4 outColor;
  uniform sampler2D tex0;uniform vec4 rect, tint;
- uniform float rad, wavePhase;uniform int mode;
+ uniform float rad, wavePhase;uniform int mode, themeIndex;
  void main(){
  if(mode==1){outColor=vec4(tint.rgb,tint.a*texture(tex0,uv).r);return;}
  if(mode==2){outColor=vec4(texture(tex0,uv).rgb,1.);return;}
@@ -87,7 +90,9 @@ bool init(const char* file,int testWidth,int testHeight){
       float y=.708+.063*sin(5.2*x+t*.38+wavePhase)+.009*sin(2.0*x+wavePhase*2.+t)+.019*t;
       waves+=exp(-abs(local.y-y)*340.)*smoothstep(.0,.30,x)*(1.-.6*x);
     }
-    outColor=vec4(vec3(.029,.025,.073)+vec3(.18,.086,.30)*violet+vec3(.013,.062,.088)*teal+vec3(.050,.039,.096)*waves,1.);
+    vec3 classic=vec3(.029,.025,.073)+vec3(.18,.086,.30)*violet+vec3(.013,.062,.088)*teal+vec3(.050,.039,.096)*waves;
+    vec3 accent=themeIndex==1?vec3(.08,.51,.91):themeIndex==2?vec3(.06,.68,.38):vec3(.90,.47,.06);
+    outColor=vec4(themeIndex==0?classic:vec3(.020,.025,.033)+accent*(.30*violet+.105*teal+.101*waves),1.);
     return;
  }
  if(rad==0.&&rect.z>1200.&&rect.w>700.){outColor=tint;return;}
@@ -99,7 +104,7 @@ bool init(const char* file,int testWidth,int testHeight){
  if(!v||!f)return false;prog=glCreateProgram();glAttachShader(prog,v);glAttachShader(prog,f);glLinkProgram(prog);
  glDeleteShader(v);glDeleteShader(f);GLint ok=0;glGetProgramiv(prog,GL_LINK_STATUS,&ok);if(!ok)return false;
  locRect=glGetUniformLocation(prog,"rect");locUv=glGetUniformLocation(prog,"uvrect");
- locTint=glGetUniformLocation(prog,"tint");locRad=glGetUniformLocation(prog,"rad");locMode=glGetUniformLocation(prog,"mode");locWave=glGetUniformLocation(prog,"wavePhase");
+ locTint=glGetUniformLocation(prog,"tint");locRad=glGetUniformLocation(prog,"rad");locMode=glGetUniformLocation(prog,"mode");locWave=glGetUniformLocation(prog,"wavePhase");locTheme=glGetUniformLocation(prog,"themeIndex");
  glGenVertexArrays(1,&vao);glGenTextures(1,&fontTex);tex(fontTex,GL_LINEAR);
  const std::vector<uint8_t> blank(ATLAS*ATLAS);
  glTexImage2D(GL_TEXTURE_2D,0,GL_R8,ATLAS,ATLAS,0,GL_RED,GL_UNSIGNED_BYTE,blank.data());
@@ -135,25 +140,32 @@ bool configure_game(ns64::Display mode,bool forceFullscreen){
 
 static void rect(float x,float y,float w,float h,float r,unsigned c,int mode,GLuint texture=0,float u=0,float v=0,float du=1,float dv=1){
  glUniform4f(locRect,x,y,w,h);glUniform4f(locUv,u,v,du,dv);
- glUniform4f(locTint,(c>>24)/255.f,((c>>16)&255)/255.f,((c>>8)&255)/255.f,(c&255)/255.f);
- glUniform1f(locRad,r);glUniform1i(locMode,mode);
+ if(mode<2){
+   c=ns64::tint(c,themeIndex);
+   glUniform4f(locTint,(c>>24)/255.f,((c>>16)&255)/255.f,((c>>8)&255)/255.f,(c&255)/255.f);
+   if(mode==0)glUniform1f(locRad,r);
+ }
+ glUniform1i(locMode,mode);
  if(texture)glBindTexture(GL_TEXTURE_2D,texture);
  glDrawArrays(GL_TRIANGLE_STRIP,0,4);
 }
-void begin(bool backdrop){
+void begin(bool backdrop,bool blendUi){
  eglQuerySurface(d,surface,EGL_WIDTH,&fbw);eglQuerySurface(d,surface,EGL_HEIGHT,&fbh);
  glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,fbw,fbh);
  glDisable(GL_SCISSOR_TEST);glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glDisable(GL_STENCIL_TEST);
  glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
- glActiveTexture(GL_TEXTURE0);glBindSampler(0,0);glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
- glPixelStorei(GL_UNPACK_ALIGNMENT,1);glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
- glEnable(GL_BLEND);glBlendEquation(GL_FUNC_ADD);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+ glActiveTexture(GL_TEXTURE0);glBindSampler(0,0);
+ if(blendUi){
+   glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
+   glPixelStorei(GL_UNPACK_ALIGNMENT,1);glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
+   glEnable(GL_BLEND);glBlendEquation(GL_FUNC_ADD);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+ }else glDisable(GL_BLEND);
  glUseProgram(prog);glBindVertexArray(vao);if(backdrop){
    float phase=wavesMove?std::fmod(std::chrono::duration<float>(std::chrono::steady_clock::now()-waveStart).count()*.63f,6.2831853f):0.f;
 #ifdef NS64_HOST
    if(previewPhase>=0.f&&wavesMove)phase=previewPhase;
 #endif
-   glUniform1f(locWave,phase);
+   glUniform1f(locWave,phase);glUniform1i(locTheme,int(themeIndex));
    rect(0,0,1280,720,0,0,3);
  }
 }
@@ -210,9 +222,9 @@ void text(float x,float y,int size,unsigned c,const std::string& str,float max){
 GLuint target(){return fbo;}
 void game(unsigned w,unsigned h,bool flip){gw=std::min(w,gameSize.w);gh=std::min(h,gameSize.h);invert=flip;}
 void draw_game(){
- glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);
- if(!gw||!gh)return;
  const auto v=ns64::viewport(fullViewport?ns64::Display::Full2x:displayMode,gw,gh);
+ if(v.w<1280||v.h<720){glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);}
+ if(!gw||!gh)return;
  rect(v.x,v.y,v.w,v.h,0,0xffffffff,2,color,0,invert?float(gh)/gameSize.h:0,
       float(gw)/gameSize.w,(invert?-float(gh):float(gh))/gameSize.h);
 }

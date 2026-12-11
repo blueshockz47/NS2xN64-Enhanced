@@ -1,6 +1,14 @@
 # Changelog
 
-## v1.0.0-Stable
+## v1.0.0-Stable (render, audio and theme refresh)
+
+- Added 960×720 and 1440×1080 internal rendering to both cores, plus 1280×960 in 4:3, with existing lower presets and a safe allocation fallback.
+- Reduced graphics state setup on plain gameplay frames and repeated paused-overlay swaps. No frame skip, speed changes or claims of higher physical FPS.
+- Added a cubic upsampler for smoother stereo playback and a Standard/Linear fallback.
+- Added Glacier Blue, Emerald Glass and Amber Glass alongside the original Prism Violet.
+- Kept the default resolution, SD path and existing save/state format. Existing lower-resolution preferences retain their meaning.
+
+## v1.0.0-Stable (original kit)
 
 - Finalize the NS2xN64 KaiHEN title and version; keep the existing icon and author.
 - Package for the canonical `/switch/NS2xN64/` install folder without shipping or migrating saves, settings or NAS credentials.
