@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <cerrno>
 #include <dirent.h>
@@ -74,39 +76,114 @@ bool parse(const std::string& text,Config& out) {
     }
     out=std::move(c);return true;
 }
-bool decode(const Bytes& b,Image& out) {
-    out={};
-    if(b.size()<33||b.size()>MaxPng)return false;
-    png_image png{};
-    png.version=PNG_IMAGE_VERSION;
-    if(!png_image_begin_read_from_memory(&png,b.data(),b.size())) { png_image_free(&png);return false; }
-    if(!png.width||!png.height||png.width>2048||png.height>2048||uint64_t(png.width)*png.height>2000000) {
-        png_image_free(&png); return false;
+namespace {
+constexpr unsigned MaxDimension=8192;
+constexpr uint64_t MaxPixels=24*1024*1024;
+struct Sum { uint64_t rgb[3],alpha,count; };
+struct DecodeState {
+    const uint8_t* src;
+    size_t size, offset;
+    uint8_t* row;
+    Sum* sums;
+    Problem trouble;
+};
+void read_png(png_structp png,png_bytep out,png_size_t n){
+    auto* s=static_cast<DecodeState*>(png_get_io_ptr(png));
+    if(n>s->size-s->offset)png_error(png,"Truncated PNG");
+    std::memcpy(out,s->src+s->offset,n);
+    s->offset+=n;
+}
+void quiet_warning(png_structp,png_const_charp){}
+void quiet_error(png_structp png,png_const_charp){png_longjmp(png,1);}
+bool valid_dimensions(unsigned w,unsigned h){
+    return w&&h&&w<=MaxDimension&&h<=MaxDimension&&uint64_t(w)*h<=MaxPixels;
+}
+bool write_thumbnail(const Image& image,Bytes& bytes){
+    png_image p{};p.version=PNG_IMAGE_VERSION;p.width=image.w;p.height=image.h;p.format=PNG_FORMAT_RGBA;
+    png_alloc_size_t size=0;
+    if(!png_image_write_to_memory(&p,nullptr,&size,0,image.rgba.data(),0,nullptr)||size>512*1024){
+        png_image_free(&p);return false;
     }
-    png.format=PNG_FORMAT_RGBA;
-    Bytes full;
-    try { full.resize(PNG_IMAGE_SIZE(png)); }
-    catch (...) { png_image_free(&png);throw; }
-    if(!png_image_finish_read(&png,nullptr,full.data(),0,nullptr)) { png_image_free(&png);return false; }
-    auto sw=png.width,sh=png.height;
-    png_image_free(&png);
+    try{bytes.resize(size);}catch(...){png_image_free(&p);throw;}
+    bool ok=png_image_write_to_memory(&p,bytes.data(),&size,0,image.rgba.data(),0,nullptr)!=0;
+    png_image_free(&p);if(ok)bytes.resize(size);return ok;
+}
+}
+bool decode(const Bytes& b,Image& out,const Cancel* cancel,Problem* problem) {
+    out={};if(problem)*problem=Problem::Invalid;
+    if(b.size()>MaxPng){if(problem)*problem=Problem::TooLarge;return false;}
+    if(b.size()<33||png_sig_cmp(b.data(),0,8)!=0||std::memcmp(b.data()+12,"IHDR",4)!=0)return false;
+    const auto u32=[&](size_t k){return (uint32_t(b[k])<<24)|(uint32_t(b[k+1])<<16)|(uint32_t(b[k+2])<<8)|b[k+3];};
+    if(u32(8)!=13)return false;
+    const auto sw=u32(16),sh=u32(20);
+    if(!valid_dimensions(sw,sh)){if(problem)*problem=Problem::TooLarge;return false;}
     const double scale=std::min({1.0,double(ThumbW)/sw,double(ThumbH)/sh});
-    out.w=std::max(1u,unsigned(sw*scale));out.h=std::max(1u,unsigned(sh*scale));
-    out.rgba.resize(size_t(out.w)*out.h*4);
-    // Area averaging; premultiply just for filtering so transparent borders don't bleed.
-    for(unsigned y=0;y<out.h;y++)for(unsigned x=0;x<out.w;x++){
-        unsigned a=0, rgb[3]={}, n=0;
-        for(unsigned sy=y*sh/out.h;sy<(y+1)*sh/out.h;sy++)
-          for(unsigned sx=x*sw/out.w;sx<(x+1)*sw/out.w;sx++){
-            const auto* px=&full[(size_t(sy)*sw+sx)*4];
-            a+=px[3];++n;
-            for(int j=0;j<3;j++)rgb[j]+=unsigned(px[j])*px[3];
-          }
-        auto* dst=&out.rgba[(size_t(y)*out.w+x)*4];
-        dst[3]=(a+n/2)/n;
-        for(int j=0;j<3;j++)dst[j]=a?(rgb[j]+a/2)/a:0;
+    const auto dw=std::max(1u,unsigned(sw*scale)),dh=std::max(1u,unsigned(sh*scale));
+    auto png=png_create_read_struct(PNG_LIBPNG_VER_STRING,nullptr,quiet_error,quiet_warning);
+    if(!png)return false;
+    auto info=png_create_info_struct(png);
+    if(!info){png_destroy_read_struct(&png,nullptr,nullptr);return false;}
+    // State is on the heap so libpng's longjmp does not cross C++ objects
+    // or invalidate locals changed after setjmp.
+    DecodeState* state=static_cast<DecodeState*>(std::malloc(sizeof(DecodeState)));
+    if(!state){png_destroy_read_struct(&png,&info,nullptr);return false;}
+    *state={b.data(),b.size(),0,nullptr,nullptr,Problem::Invalid};
+    auto release=[&]{
+        png_destroy_read_struct(&png,&info,nullptr);
+        std::free(state->row);std::free(state->sums);std::free(state);
+    };
+    if(setjmp(png_jmpbuf(png))){
+        if(problem)*problem=state->trouble;
+        release();return false;
     }
-    return true;
+    png_set_read_fn(png,state,read_png);
+    png_set_user_limits(png,MaxDimension,MaxDimension);
+    png_set_chunk_cache_max(png,32);
+    png_set_chunk_malloc_max(png,1024*1024);
+    png_set_crc_action(png,PNG_CRC_ERROR_QUIT,PNG_CRC_ERROR_QUIT);
+    png_read_info(png,info);
+    if(png_get_image_width(png,info)!=sw||png_get_image_height(png,info)!=sh)png_error(png,"Unexpected PNG dimensions");
+    const auto color=png_get_color_type(png,info), depth=png_get_bit_depth(png,info);
+    if(depth==16)png_set_scale_16(png);
+    if(color==PNG_COLOR_TYPE_PALETTE)png_set_palette_to_rgb(png);
+    if(color==PNG_COLOR_TYPE_GRAY&&depth<8)png_set_expand_gray_1_2_4_to_8(png);
+    const bool transparent=png_get_valid(png,info,PNG_INFO_tRNS)!=0;
+    if(transparent)png_set_tRNS_to_alpha(png);
+    if(color==PNG_COLOR_TYPE_GRAY||color==PNG_COLOR_TYPE_GRAY_ALPHA)png_set_gray_to_rgb(png);
+    if(!(color&PNG_COLOR_MASK_ALPHA)&&!transparent)png_set_add_alpha(png,255,PNG_FILLER_AFTER);
+    const int passes=png_set_interlace_handling(png);
+    png_read_update_info(png,info);
+    if(png_get_rowbytes(png,info)!=size_t(sw)*4)png_error(png,"Unexpected PNG channels");
+    state->row=static_cast<uint8_t*>(std::calloc(size_t(sw),4));
+    state->sums=static_cast<Sum*>(std::calloc(size_t(dw)*dh,sizeof(Sum)));
+    if(!state->row||!state->sums){release();return false;}
+    // Adam7: only read the newly supplied pixels from each pass. No
+    // full-size framebuffer is needed, even for interlaced PNGs.
+    constexpr unsigned sx[]={0,4,0,2,0,1,0},sy[]={0,0,4,0,2,0,1};
+    constexpr unsigned dx[]={8,8,4,4,2,2,1},dy[]={8,8,8,4,4,2,2};
+    for(int pass=0;pass<passes;pass++)for(unsigned y=0;y<sh;y++){
+        if(cancel&&*cancel){release();return false;}
+        png_read_row(png,state->row,nullptr);
+        if(passes>1&&(y<sy[pass]||(y-sy[pass])%dy[pass]))continue;
+        auto* output=state->sums+size_t(((y+1)*dh-1)/sh)*dw;
+        for(unsigned x=passes==1?0:sx[pass];x<sw;x+=passes==1?1:dx[pass]){
+            auto& bin=output[((x+1)*dw-1)/sw];
+            const auto* px=state->row+4*x;
+            bin.alpha+=px[3];++bin.count;
+            for(int j=0;j<3;j++)bin.rgb[j]+=unsigned(px[j])*px[3];
+        }
+    }
+    png_read_end(png,info);
+    try{out.rgba.resize(size_t(dw)*dh*4);}catch(...){release();throw;}
+    out.w=dw;out.h=dh;
+    for(size_t i=0;i<size_t(dw)*dh;i++){
+        const auto& bin=state->sums[i];
+        if(!bin.count){release();out={};return false;}
+        auto* px=out.rgba.data()+4*i;
+        px[3]=(bin.alpha+bin.count/2)/bin.count;
+        for(int j=0;j<3;j++)px[j]=bin.alpha?(bin.rgb[j]+bin.alpha/2)/bin.alpha:0;
+    }
+    release();return true;
 }
 static std::string join(const std::string& a,const std::string& b) { return a.empty()?b:a+"/"+b; }
 static std::string percent(const std::string& s) {
@@ -252,20 +329,26 @@ Result Loader::resolve(const Job& job,const Sources& s) {
     std::vector<std::string> paths={stem};
     if(c.flat&&stem!=leaf(stem))paths.push_back(leaf(stem));
     // Locally supplied PNGs override downloads, without creating or changing files.
-    for(const auto& p:paths)if(!s.local_dir.empty()&&disk_read(join(s.local_dir,p),bytes)&&decode(bytes,r.image))return r;
+    for(const auto& p:paths)if(!s.local_dir.empty()&&disk_read(join(s.local_dir,p),bytes)&&decode(bytes,r.image,&cancel_,&r.problem))return r;
     time_t updated=0;
     const auto wall=time(nullptr);
-    if(!cache.empty()&&!job.refresh&&disk_read(cache,bytes,&updated)&&wall>=updated&&wall-updated<24*3600&&decode(bytes,r.image))return r;
+    if(!cache.empty()&&!job.refresh&&disk_read(cache,bytes,&updated)&&wall>=updated&&wall-updated<24*3600&&decode(bytes,r.image,&cancel_,&r.problem))return r;
     auto try_reader=[&](const Reader& read,const std::vector<std::string>& names,auto& retry){
-        if(!read||now<retry)return false;
+        if(!read)return false;
+        if(now<retry){if(r.problem==Problem::Missing)r.problem=Problem::Unavailable;return false;}
         for(const auto& name:names){
             if(cancel_)return false;
             bytes.clear();
             const auto answer=read(name,bytes,cancel_);
             if(cancel_)return false;
-            if(answer==Fetch::Unavailable){retry=std::chrono::steady_clock::now()+std::chrono::seconds(20);break;}
-            if(answer==Fetch::Found&&decode(bytes,r.image)){
-                if(!cache.empty()&&!cancel_)disk_write(s.cache_dir,cache,bytes);
+            if(answer==Fetch::Unavailable){
+                if(r.problem==Problem::Missing)r.problem=Problem::Unavailable;
+                retry=std::chrono::steady_clock::now()+std::chrono::seconds(20);break;
+            }
+            if(answer==Fetch::TooLarge){r.problem=Problem::TooLarge;continue;}
+            if(answer==Fetch::Denied){if(r.problem==Problem::Missing)r.problem=Problem::Denied;continue;}
+            if(answer==Fetch::Found&&decode(bytes,r.image,&cancel_,&r.problem)){
+                if(!cache.empty()&&!cancel_){Bytes thumb;if(write_thumbnail(r.image,thumb))disk_write(s.cache_dir,cache,thumb);}
                 return true;
             }
         }
@@ -277,17 +360,16 @@ Result Loader::resolve(const Job& job,const Sources& s) {
             c.http_base+"/"+percent(join(c.http_root,p))
         };
         if(!c.http_base.empty()&&try_reader(s.http,http,http_retry_))return r;
-        std::vector<std::string> smb;
+        std::vector<std::string> smb{join(c.directory,join(job.query.platform,p))};
         const auto& folder=job.query.platform_folder;
         if(!folder.empty()&&folder!=job.query.platform&&safe_path(folder)&&folder.find('/')==std::string::npos)
             smb.push_back(join(c.directory,join(folder,p)));
-        smb.push_back(join(c.directory,join(job.query.platform,p)));
         smb.push_back(join(c.directory,p));
         if(try_reader(s.smb,smb,smb_retry_))return r;
     }
     if(!cache.empty()&&!cancel_&&
-       ((disk_read(cache,bytes)&&decode(bytes,r.image))||
-        (disk_read(cache+".old",bytes)&&decode(bytes,r.image))))r.stale=true;
+       ((disk_read(cache,bytes)&&decode(bytes,r.image,&cancel_,&r.problem))||
+        (disk_read(cache+".old",bytes)&&decode(bytes,r.image,&cancel_,&r.problem))))r.stale=true;
     return r;
 }
 }

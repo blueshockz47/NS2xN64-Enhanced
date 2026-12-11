@@ -20,3 +20,8 @@
 - Load covers for SD and SMB libraries from local PNGs, a LAN HTTP export, or signed SMB. Match exact filenames and preserve nested paths.
 - Add a persistent, size-limited microSD cache and placeholder artwork. Fetch and decode off the UI thread; limit GPU texture residency and stop artwork work before play.
 - Scan nested SD and NAS ROM directories without changing save identity, core configuration, audio settings or the Stable release.
+
+## v1.0.1-ART2 (hardware-test preview)
+
+- Accept larger RomM PNG exports. Decode scanlines to thumbnail size instead of allocating a full-size framebuffer, and cache only the reduced image.
+- Show a reason on the List cover placeholder so a missing filename can be distinguished from connection and format failures.

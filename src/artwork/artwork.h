@@ -14,7 +14,7 @@
 namespace ns2art {
 using Bytes = std::vector<uint8_t>;
 using Cancel = std::atomic<bool>;
-constexpr size_t MaxPng = 2 * 1024 * 1024;
+constexpr size_t MaxPng = 24 * 1024 * 1024;
 constexpr unsigned ThumbW = 192, ThumbH = 256;
 struct Image { unsigned w=0,h=0; Bytes rgba; };
 struct Query { std::string platform, rom, platform_folder; };
@@ -22,7 +22,8 @@ struct Config {
     bool enabled=true, flat=false;
     std::string host, share, directory="Artwork", http_base, http_root="covers", http_platform;
 };
-enum class Fetch { Found, Missing, Unavailable };
+enum class Fetch { Found, Missing, Unavailable, TooLarge, Denied };
+enum class Problem { Missing, Unavailable, TooLarge, Invalid, Denied };
 using Reader = std::function<Fetch(const std::string&,Bytes&,const Cancel&)>;
 struct Sources {
     Config config;
@@ -33,12 +34,13 @@ struct Sources {
 bool safe_path(const std::string&);
 std::string leaf(const std::string&);
 bool parse(const std::string&,Config&);
-bool decode(const Bytes&, Image&);
+bool decode(const Bytes&, Image&, const Cancel* = nullptr, Problem* = nullptr);
 Fetch http_get(const std::string&,Bytes&,const Cancel&);
 struct Result {
     std::string key;
     Image image;
     bool stale=false;
+    Problem problem=Problem::Missing;
 };
 class Loader {
 public:

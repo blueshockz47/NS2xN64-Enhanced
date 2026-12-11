@@ -13,6 +13,7 @@ class Gallery {
         unsigned w=0,h=0;
         Clock::time_point expires{};
         uint64_t use=0;
+        Problem problem=Problem::Missing;
     };
     Loader loader_;
     std::array<Slot,12> slots_{};
@@ -28,6 +29,7 @@ public:
     void suspend();
     bool idle() const { return loader_.idle(); }
     void frame(const std::vector<std::string>&,int selected,int first,int count,bool nas);
+    const char* hint(const std::string&,bool nas) const;
     bool draw(const std::string& path,bool nas,float x,float y,float w,float h,float radius);
 };
 }

@@ -44,7 +44,10 @@ int main(int argc,char** argv){
     assert(safe_path("Region & Rev/Sample (USA).z64")&&!safe_path("a/../rom")&&!safe_path("a//rom")&&!safe_path("a\\rom"));
     Image img;
     assert(decode(png,img)&&img.rgba[0]==224);
-    assert(!decode(from(root/"oversize.png"),img));
+    Problem issue=Problem::Missing;
+    assert(!decode(from(root/"oversize.png"),img,nullptr,&issue)&&issue==Problem::TooLarge);
+    Image adam7;
+    assert(decode(from(root/"plain.png"),img)&&decode(from(root/"adam7.png"),adam7)&&img.rgba==adam7.rgba);
     assert(!decode(Bytes(png.begin(),png.begin()+40),img));
     Cancel stop{false};
     Bytes payload;
@@ -52,7 +55,10 @@ int main(int argc,char** argv){
     assert(get("/bad.png")==Fetch::Found&&!decode(payload,img));
     assert(get("/redirect.png")==Fetch::Missing&&payload.empty());
     assert(get("/missing.png")==Fetch::Missing&&payload.empty());
-    assert(get("/huge.png")==Fetch::Missing&&payload.empty());
+    assert(get("/huge.png")==Fetch::TooLarge&&payload.empty());
+    assert(get("/denied.png")==Fetch::Denied&&payload.empty());
+    assert(get("/large.png")==Fetch::Found&&payload.size()>9*1024*1024);
+    assert(decode(payload,img)&&img.w==192&&img.h==186);
     stop=true;assert(get("/bad.png")==Fetch::Unavailable);stop=false;
     const auto make=[&]{
         Sources sources;
@@ -78,7 +84,7 @@ int main(int argc,char** argv){
         const auto count=std::distance(fs::directory_iterator(root/"cache"),fs::directory_iterator{});
         assert(count==1);
         assert(loader.submit("nas",other));
-        check(await(loader),21);assert(smbCalls==1);
+        check(await(loader),21);assert(smbCalls==2);
         assert(loader.submit("negative",{"n64","Missing.n64","Nintendo 64"}));
         assert(await(loader).image.rgba.empty());
     }
@@ -124,6 +130,18 @@ int main(int argc,char** argv){
             assert(loader.idle()&&!loader.take());
         }
     }
+    {
+        auto sources=make();
+        sources.cache_dir=(root/"large-cache").string();
+        Loader loader(sources);
+        assert(loader.submit("large",{"n64","Large.z64","Nintendo 64"}));
+        const auto deep=await(loader);
+        assert(deep.image.w==192&&deep.image.h==186);
+        const auto cached=*fs::directory_iterator(root/"large-cache");
+        assert(cached.file_size()<512*1024);
+        Image reduced;
+        assert(decode(from(cached.path()),reduced)&&reduced.rgba==deep.image.rgba);
+    }
     curl_global_cleanup();
-    puts("PASS: PNG limits, encoded HTTP, blocked redirects, nested SMB fallback, cache restart/TTL/offline refresh, local priority, and worker cancellation");
+    puts("PASS: large 9+ MiB HTTP PNG, Adam7 equivalence, compact thumbnail and errors; PNG limits, encoded HTTP, blocked redirects, nested SMB fallback, cache restart/TTL/offline refresh, local priority, and worker cancellation");
 }

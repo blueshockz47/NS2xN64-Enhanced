@@ -25,8 +25,11 @@ int main(int argc,char** argv){
  assert(ns2smb::read_art(cfg,"Artwork/Nintendo 64/Nested/Other.png",art,cancel)==Fetch::Found);
  ns2art::Image thumb;
  assert(ns2art::decode(art,thumb)&&thumb.w==192&&thumb.rgba.front()==224);
- for(const auto* name:{"../Other.png","Artwork/Nintendo 64/Nested/Missing.png","Artwork/Nintendo 64/Nested/Huge.png"})
+ for(const auto* name:{"../Other.png","Artwork/Nintendo 64/Nested/Missing.png"})
    assert(ns2smb::read_art(cfg,name,art,cancel)==Fetch::Missing&&art.empty());
+ assert(ns2smb::read_art(cfg,"Artwork/Nintendo 64/Nested/Huge.png",art,cancel)==Fetch::TooLarge&&art.empty());
+ assert(ns2smb::read_art(cfg,"Artwork/Nintendo 64/Nested/Large.png",art,cancel)==Fetch::Found&&art.size()>9*1024*1024);
+ assert(ns2art::decode(art,thumb)&&thumb.w==192&&thumb.h==186);
  assert(ns2smb::read_art(cfg,"Artwork/Nintendo 64/Nested/Other.png",art,std::atomic<bool>{true})==Fetch::Missing);
  char sd[]="/tmp/ns64-smb-copy-XXXXXX";
  assert(mkdtemp(sd));

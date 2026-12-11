@@ -80,10 +80,10 @@ bool parse(const std::string& text,Config& out){
 #ifndef NS2N64_PARSE_ONLY
 struct Smb {void operator()(smb2_context* ctx)const{smb2_destroy_context(ctx);}};
 using Link=std::unique_ptr<smb2_context,Smb>;
-static Link open_share(const Config& cfg){
+static Link open_share(const Config& cfg,int timeout=4){
  Link link{smb2_init_context()};if(!link)return link;
  auto* c=link.get();
- smb2_set_timeout(c,4);smb2_set_version(c,SMB2_VERSION_ANY);smb2_set_sign(c,1);
+ smb2_set_timeout(c,timeout);smb2_set_version(c,SMB2_VERSION_ANY);smb2_set_sign(c,1);
  smb2_set_security_mode(c,SMB2_NEGOTIATE_SIGNING_ENABLED|SMB2_NEGOTIATE_SIGNING_REQUIRED);
  smb2_set_authentication(c,SMB2_SEC_NTLMSSP);
  smb2_set_password(c,cfg.password.c_str());
@@ -123,7 +123,7 @@ ns2art::Fetch read_art(const Config& cfg,const std::string& path,ns2art::Bytes& 
  using ns2art::Fetch;
  out.clear();
  if(stop||!ns2art::safe_path(path))return Fetch::Missing;
- auto link=open_share(cfg);if(!link)return Fetch::Unavailable;
+ auto link=open_share(cfg,2);if(!link)return Fetch::Unavailable;
  auto* c=link.get();
  // Resolve each component from signed listings. This also distinguishes a
  // missing cover from a connection failure without following reparse points.
@@ -145,7 +145,8 @@ ns2art::Fetch read_art(const Config& cfg,const std::string& path,ns2art::Bytes& 
    if(st.smb2_type!=SMB2_TYPE_DIRECTORY)return Fetch::Missing;
    folder=path.substr(0,at);off=at+1;
  }
- if(st.smb2_type!=SMB2_TYPE_FILE||st.smb2_size<33||st.smb2_size>ns2art::MaxPng)return Fetch::Missing;
+ if(st.smb2_type!=SMB2_TYPE_FILE||st.smb2_size<33)return Fetch::Missing;
+ if(st.smb2_size>ns2art::MaxPng)return Fetch::TooLarge;
  out.resize(st.smb2_size);
  auto* fd=smb2_open(c,path.c_str(),O_RDONLY);
  if(!fd){out.clear();return Fetch::Unavailable;}
@@ -153,8 +154,9 @@ ns2art::Fetch read_art(const Config& cfg,const std::string& path,ns2art::Bytes& 
  bool ok=smb2_fstat(c,fd,&initial)==0&&initial.smb2_type==SMB2_TYPE_FILE&&
     !(initial.smb2_attributes&SMB2_FILE_ATTRIBUTE_REPARSE_POINT)&&initial.smb2_size==st.smb2_size;
  size_t off=0;
- for(;ok&&!stop&&off<out.size();){
-   const auto count=static_cast<uint32_t>(std::min<size_t>(64*1024,out.size()-off));
+ const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(8);
+ for(;ok&&!stop&&off<out.size()&&std::chrono::steady_clock::now()<deadline;){
+   const auto count=static_cast<uint32_t>(std::min<size_t>(256*1024,out.size()-off));
    const auto got=smb2_pread(c,fd,out.data()+off,count,off);
    if(got<1||static_cast<uint32_t>(got)>count){ok=false;break;}off+=size_t(got);
  }

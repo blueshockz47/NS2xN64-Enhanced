@@ -686,7 +686,10 @@ static void library(const std::vector<std::string>& list,int tab,int selection,i
    gfx::panel(842,246+(rail-thumb)*first/std::max(1,size-libraryListRows),4,thumb,2,aqua);
    gfx::panel(861,246,383,348,23,0x3a2d5ade);
    gfx::panel(967,260,170,237,17,0x503674f0);
-   if(!artwork||!artwork->draw(list[selection],nas,973,266,158,225,12))centered(967,343,170,46,lilac,"N64");
+   if(!artwork||!artwork->draw(list[selection],nas,973,266,158,225,12)){
+     centered(967,333,170,46,lilac,"N64");
+     if(artwork)centered(877,427,351,15,muted,artwork->hint(list[selection],nas));
+   }
    centered(873,509,359,20,white,ns2art::leaf(list[selection]));
    source_tag(1022,551,nas);
  }

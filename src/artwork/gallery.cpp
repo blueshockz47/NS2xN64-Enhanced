@@ -37,7 +37,7 @@ void Gallery::frame(const std::vector<std::string>& list,int selected,int first,
         auto slot=std::find_if(slots_.begin(),slots_.end(),[&](const auto& item){return item.key==r->key;});
         if(slot==slots_.end())slot=std::min_element(slots_.begin(),slots_.end(),[](const auto& a,const auto& b){return a.use<b.use;});
         if(slot->tex)glDeleteTextures(1,&slot->tex);
-        *slot={};slot->key=std::move(r->key);slot->use=++serial_;
+        *slot={};slot->problem=r->problem;slot->key=std::move(r->key);slot->use=++serial_;
         const auto& image=r->image;
         slot->expires=now+(image.rgba.empty()||r->stale?std::chrono::minutes(1):std::chrono::minutes(30));
         if(!image.rgba.empty()){
@@ -67,6 +67,22 @@ void Gallery::frame(const std::vector<std::string>& list,int selected,int first,
     };
     if(submit(selected))return;
     for(int i=first;i<first+count&&i<int(list.size());i++)if(i>=0&&i!=selected&&submit(i))return;
+}
+const char* Gallery::hint(const std::string& path,bool nas) const {
+    if(!enabled_)return "Artwork disabled";
+    const auto key=identity(path,nas);
+    if(key==current_)return "Loading cover...";
+    for(const auto& slot:slots_)if(slot.key==key){
+        if(slot.tex)return "";
+        switch(slot.problem){
+          case Problem::TooLarge:return "Cover exceeds size limit";
+          case Problem::Invalid:return "Cover could not be decoded";
+          case Problem::Denied:return "Artwork access rejected";
+          case Problem::Unavailable:return "Artwork source unavailable";
+          case Problem::Missing:return "No matching cover";
+        }
+    }
+    return "Looking for cover...";
 }
 bool Gallery::draw(const std::string& path,bool nas,float x,float y,float w,float h,float radius) {
     if(!enabled_)return false;

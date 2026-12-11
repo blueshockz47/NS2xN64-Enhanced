@@ -3,10 +3,11 @@
 #include <curl/curl.h>
 namespace ns2art {
 namespace {
-struct Transfer { Bytes* bytes; const Cancel* cancel; };
+struct Transfer { Bytes* bytes; const Cancel* cancel; bool limit=false; };
 size_t receive(char* data,size_t size,size_t n,void* context) {
     auto& t=*static_cast<Transfer*>(context);
-    if(!size||n>(MaxPng-t.bytes->size())/size||*t.cancel)return 0;
+    if(!size||*t.cancel)return 0;
+    if(n>(MaxPng-t.bytes->size())/size){t.limit=true;return 0;}
     const auto count=size*n;
     try{t.bytes->insert(t.bytes->end(),data,data+count);}catch(...){return 0;}
     return count;
@@ -30,8 +31,8 @@ Fetch http_get(const std::string& url,Bytes& bytes,const Cancel& stop) {
 #endif
     curl_easy_setopt(curl,CURLOPT_FOLLOWLOCATION,0L);
     curl_easy_setopt(curl,CURLOPT_NOSIGNAL,1L);
-    curl_easy_setopt(curl,CURLOPT_CONNECTTIMEOUT_MS,600L);
-    curl_easy_setopt(curl,CURLOPT_TIMEOUT_MS,1800L);
+    curl_easy_setopt(curl,CURLOPT_CONNECTTIMEOUT_MS,1150L);
+    curl_easy_setopt(curl,CURLOPT_TIMEOUT_MS,8000L);
     curl_easy_setopt(curl,CURLOPT_MAXFILESIZE_LARGE,(curl_off_t)MaxPng);
     curl_easy_setopt(curl,CURLOPT_NOPROGRESS,0L);
     curl_easy_setopt(curl,CURLOPT_XFERINFOFUNCTION,progress);
@@ -43,7 +44,10 @@ Fetch http_get(const std::string& url,Bytes& bytes,const Cancel& stop) {
     curl_easy_cleanup(curl);
     if(!stop&&status==CURLE_OK&&response==200)return Fetch::Found;
     bytes.clear();
-    return !stop&&((status==CURLE_OK&&response>=300&&response<500)||status==CURLE_FILESIZE_EXCEEDED||status==CURLE_WRITE_ERROR)
-        ?Fetch::Missing:Fetch::Unavailable;
+    if(stop)return Fetch::Unavailable;
+    if(status==CURLE_FILESIZE_EXCEEDED||transfer.limit)return Fetch::TooLarge;
+    if(status==CURLE_OK&&(response==401||response==403))return Fetch::Denied;
+    if(status==CURLE_OK&&response>=300&&response<500)return Fetch::Missing;
+    return Fetch::Unavailable;
 }
 }
