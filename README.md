@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/blueshockz47/NS2xN64-Enhanced/releases"><strong>Releases</strong></a> ·
+  <a href="https://github.com/blueshockz47/NS2xN64-Enhanced/releases/tag/v1.0.0-Stable"><strong>Download v1.0.0-Stable</strong></a> ·
   <a href="#installation">Installation</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
@@ -41,6 +41,18 @@ NS2xN64-Enhanced combines two Nintendo 64 emulator cores in one native Switch 2 
 | Controllers | Configurable button mapping and two-player sideways Joy-Con support for compatible games. |
 | NAS | Authenticated, signed SMB2/3; load games into RAM or copy to SD for offline play. |
 
+## Download
+
+**Latest stable release — December 11, 2026**
+
+| File | Description |
+| --- | --- |
+| [NS2xN64-v1.0.0-Stable-Install.zip](https://github.com/blueshockz47/NS2xN64-Enhanced/releases/download/v1.0.0-Stable/NS2xN64-v1.0.0-Stable-Install.zip) | Ready-to-install Switch 2 package |
+| [NS2xN64-v1.0.0-Stable-Source.zip](https://github.com/blueshockz47/NS2xN64-Enhanced/releases/download/v1.0.0-Stable/NS2xN64-v1.0.0-Stable-Source.zip) | Matching source and build materials |
+| [SHA256SUMS.txt](https://github.com/blueshockz47/NS2xN64-Enhanced/releases/download/v1.0.0-Stable/SHA256SUMS.txt) | Download integrity checks |
+
+[View the full release](https://github.com/blueshockz47/NS2xN64-Enhanced/releases/tag/v1.0.0-Stable) · [What's new](CHANGELOG.md)
+
 ## Installation
 
 ### Requirements
@@ -52,22 +64,26 @@ NS2xN64-Enhanced combines two Nintendo 64 emulator cores in one native Switch 2 
 
 ### Install v1.0.0-Stable
 
-1. Obtain the v1.0.0-Stable install ZIP from the release kit or the [Releases page](https://github.com/blueshockz47/NS2xN64-Enhanced/releases) once published.
+1. Download the [v1.0.0-Stable install ZIP](https://github.com/blueshockz47/NS2xN64-Enhanced/releases/download/v1.0.0-Stable/NS2xN64-v1.0.0-Stable-Install.zip).
 2. Back up your existing SD app folder, saves and settings.
 3. Extract the install ZIP and merge its `switch/` folder into the root of your microSD card. Replace only the matching application NRO; retain user files.
-4. Place your N64 games in `/roms/n64/`.
+4. Place your N64 games in `/roms/n64/` at the root of your microSD card (outside the app folder).
 5. Launch **NS2xN64** through KaiHEN.
 6. Select a game with **A**, then choose **A · Launch game** for SD or **X · Launch game** for NAS.
 
 Archive obsolete preview NROs away from the SD card to avoid duplicate app tiles.
 
 ```text
-/switch/NS2xN64/
-├── NS2xN64.nro
-├── saves/
-├── lab-saves/
-├── states/
-└── patches/
+SD card root/
+├── roms/
+│   └── n64/
+└── switch/
+    └── NS2xN64/
+        ├── NS2xN64.nro
+        ├── saves/
+        ├── lab-saves/
+        ├── states/
+        └── patches/
 ```
 
 User-data folders are shown for reference; they need not all be included in the install ZIP. No commercial game files are supplied.
@@ -129,13 +145,21 @@ For a separate custom patch, use **(+) Patch** in the game's options. A modified
 
 Place `<exact cartridge filename>.patch` in `switch/NS2xN64/patches/` (also works with the same filename on NAS). The first line is the ROM ID, generated with `python3 tools/patch_id.py <rom path>`. Below it, put one GameShark code per line, in `AAAAAAAA VVVV` format. Only constant writes of type **80** (byte) and **81** (aligned halfword) to base N64 RDRAM are accepted, up to 32 entries. No conditional or other code types are supported. For development, generate an original diagnostic cartridge with `python3 tests/make_cart.py build/diagnostic.z64` after creating the build directory.
 
+## What's new in v1.0.0-Stable
+
+- Five internal rendering resolutions for both cores, up to 1440×1080, with safe allocation fallback.
+- Reduced redundant graphics setup during gameplay and paused overlays.
+- High-quality cubic audio resampling, with a Standard/Linear option.
+- Four glass themes: Prism Violet, Glacier Blue, Emerald Glass and Amber Glass.
+- Existing save paths, state format and lower-resolution defaults preserved.
+
 ## Version and verification
 
-**v1.0.0-Stable — release kit prepared.**
+**v1.0.0-Stable — published December 11, 2026.**
 
 The refreshed kit preserves the core pins, default resolution and save paths. Its gameplay presentation skips UI-only work when there is no overlay, without changing the emulated game rate. Native AArch64 compilation, NRO packaging, KaiHEN title/version checks and automated regression tests passed.
 
-The repository verification record still calls for a final physical-console smoke test of this release kit, including real NAS and two-player checks if those features are announced. The GitHub release is not confirmed as published. Game compatibility and performance vary; a universal 60 FPS guarantee is not claimed.
+The repository verification record still calls for a final physical-console smoke test of this release kit, including real NAS and two-player checks if those features are announced. Game compatibility and performance vary; a universal 60 FPS guarantee is not claimed.
 
 - [Release changelog](CHANGELOG.md)
 - [Verification results and hardware checklist](VERIFICATION.md)
