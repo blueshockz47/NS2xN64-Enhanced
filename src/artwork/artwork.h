@@ -15,7 +15,7 @@ namespace ns2art {
 using Bytes = std::vector<uint8_t>;
 using Cancel = std::atomic<bool>;
 constexpr size_t MaxPng = 24 * 1024 * 1024;
-constexpr unsigned ThumbW = 192, ThumbH = 256;
+constexpr unsigned ThumbW = 352, ThumbH = 256;
 struct Image { unsigned w=0,h=0; Bytes rgba; };
 struct Query { std::string platform, rom, platform_folder; };
 struct Config {
@@ -27,10 +27,18 @@ enum class Problem { Missing, Unavailable, TooLarge, Invalid, Denied };
 using Reader = std::function<Fetch(const std::string&,Bytes&,const Cancel&)>;
 struct Sources {
     Config config;
-    std::string cache_dir, local_dir, cache_scope;
+    std::string cache_dir, local_dir, legacy_local_dir, cache_scope;
     Reader smb;
     Reader http;
 };
+enum class BatchMode { All, Missing };
+struct BatchReport {
+    uint64_t saved=0, kept=0, missing=0, failed=0;
+    bool cancelled=false, unavailable=false, limited=false;
+};
+Query library_query(std::string platform,std::string rom,std::string platformFolder,bool nas);
+BatchReport download_smb(const Sources&,const std::vector<Query>&,BatchMode,const Cancel&,
+                         std::atomic<uint64_t>* completed=nullptr,std::atomic<uint64_t>* total=nullptr);
 bool safe_path(const std::string&);
 std::string leaf(const std::string&);
 bool parse(const std::string&,Config&);

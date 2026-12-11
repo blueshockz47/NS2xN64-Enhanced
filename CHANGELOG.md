@@ -25,3 +25,9 @@
 
 - Accept larger RomM PNG exports. Decode scanlines to thumbnail size instead of allocating a full-size framebuffer, and cache only the reduced image.
 - Show a reason on the List cover placeholder so a missing filename can be distinguished from connection and format failures.
+
+## v1.0.1-ART3 (hardware-test preview)
+
+- Enlarge artwork in List and Grid without stretching or cropping.
+- Add signed SMB downloads and missing-only downloads under Settings → NAS / SMB.
+- Preserve original PNGs under /roms/n64/covers/, including subfolders. Protect manually installed or edited covers and report progress, errors and cancellation.

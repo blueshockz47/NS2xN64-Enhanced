@@ -95,18 +95,19 @@ static bool regular(const smb2_stat_64& st){
  return st.smb2_type==SMB2_TYPE_FILE&&!(st.smb2_attributes&SMB2_FILE_ATTRIBUTE_REPARSE_POINT)&&
     st.smb2_size>=4096&&st.smb2_size<=max_rom;
 }
-bool games(const Config& cfg,std::vector<std::string>& names){
+bool games(const Config& cfg,std::vector<std::string>& names,const ns2art::Cancel* stop){
  names.clear();
+ if(stop&&*stop)return false;
  auto link=open_share(cfg);if(!link)return false;
  auto* c=link.get();
  std::vector<std::pair<std::string,unsigned>> dirs{{"",0}};
  unsigned scanned=0;
- for(size_t i=0;i<dirs.size()&&scanned<8192&&names.size()<1024;i++){
+ for(size_t i=0;i<dirs.size()&&scanned<8192&&names.size()<1024&&(!stop||!*stop);i++){
    auto [sub,depth]=dirs[i];
    std::string root=cfg.folder;
    if(!sub.empty())root+=(root.empty()?"":"/")+sub;
    auto* dir=smb2_opendir(c,root.c_str());if(!dir){if(i==0)return false;continue;}
-   for(;scanned<8192&&names.size()<1024;scanned++){
+   for(;scanned<8192&&names.size()<1024&&(!stop||!*stop);scanned++){
      const auto* entry=smb2_readdir(c,dir);if(!entry)break;
      if(!entry->name||!field(entry->name))continue;
      std::string path=sub.empty()?entry->name:sub+"/"+entry->name;
@@ -117,14 +118,13 @@ bool games(const Config& cfg,std::vector<std::string>& names){
    }
    smb2_closedir(c,dir);
  }
- std::sort(names.begin(),names.end());return true;
+ std::sort(names.begin(),names.end());return !stop||!*stop;
 }
-ns2art::Fetch read_art(const Config& cfg,const std::string& path,ns2art::Bytes& out,const ns2art::Cancel& stop){
+static ns2art::Fetch read_art_at(smb2_context* c,const std::string& path,ns2art::Bytes& out,const ns2art::Cancel& stop){
  using ns2art::Fetch;
  out.clear();
  if(stop||!ns2art::safe_path(path))return Fetch::Missing;
- auto link=open_share(cfg,2);if(!link)return Fetch::Unavailable;
- auto* c=link.get();
+ if(!c)return Fetch::Unavailable;
  // Resolve each component from signed listings. This also distinguishes a
  // missing cover from a connection failure without following reparse points.
  std::string folder;
@@ -165,6 +165,19 @@ ns2art::Fetch read_art(const Config& cfg,const std::string& path,ns2art::Bytes& 
  if(smb2_close(c,fd)!=0)ok=false;
  if(!ok){out.clear();return Fetch::Unavailable;}
  return Fetch::Found;
+}
+ns2art::Fetch read_art(const Config& cfg,const std::string& path,ns2art::Bytes& out,const ns2art::Cancel& stop){
+ if(stop||!ns2art::safe_path(path)){out.clear();return ns2art::Fetch::Missing;}
+ auto link=open_share(cfg,2);
+ return read_art_at(link.get(),path,out,stop);
+}
+ns2art::Reader artwork_reader(const Config& cfg){
+ auto link=std::make_shared<Link>();
+ return [cfg,link](const std::string& path,ns2art::Bytes& out,const ns2art::Cancel& stop){
+   if(stop||!ns2art::safe_path(path)){out.clear();return ns2art::Fetch::Missing;}
+   if(!*link)*link=open_share(cfg,2);
+   return read_art_at(link->get(),path,out,stop);
+ };
 }
 bool read_game(const Config& cfg,const std::string& name,std::vector<uint8_t>& bytes,
                std::atomic<uint64_t>* progress,std::atomic<uint64_t>* total,const std::atomic<bool>* cancel){

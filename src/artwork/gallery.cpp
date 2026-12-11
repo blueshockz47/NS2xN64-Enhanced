@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "gallery.h"
+#include "layout.h"
 #include "../render.h"
 #include <algorithm>
 
@@ -9,9 +10,10 @@ std::string identity(const std::string& path,bool nas) {return (nas?"N:":"S:")+p
 }
 Gallery::Gallery(Sources s,std::string platform,std::string platformFolder)
     :loader_(s),enabled_(s.config.enabled),platform_(std::move(platform)),platform_folder_(std::move(platformFolder)) {}
-Gallery::~Gallery(){
-    loader_.suspend();
-    for(auto& slot:slots_)if(slot.tex)glDeleteTextures(1,&slot.tex);
+Gallery::~Gallery(){release_textures();}
+void Gallery::release_textures(){
+    suspend();
+    for(auto& slot:slots_){if(slot.tex)glDeleteTextures(1,&slot.tex);slot={};}
 }
 void Gallery::refresh(Sources s,bool force) {
     enabled_=s.config.enabled;
@@ -54,15 +56,7 @@ void Gallery::frame(const std::vector<std::string>& list,int selected,int first,
     const auto submit=[&](int i){
         const auto item=identity(list[i],nas);
         for(auto& slot:slots_)if(slot.key==item&&now<slot.expires)return false;
-        std::string relative=list[i];
-        if(nas){
-            const auto at=relative.find('/');
-            if(at!=std::string::npos){
-                const auto folder=relative.substr(0,at);
-                if(folder==platform_||folder==platform_folder_)relative.erase(0,at+1);
-            }
-        }
-        if(!loader_.submit(item,{platform_,std::move(relative),platform_folder_},now<force_until_))return false;
+        if(!loader_.submit(item,library_query(platform_,list[i],platform_folder_,nas),now<force_until_))return false;
         current_=item;return true;
     };
     if(submit(selected))return;
@@ -89,9 +83,8 @@ bool Gallery::draw(const std::string& path,bool nas,float x,float y,float w,floa
     const auto key=identity(path,nas);
     for(auto& slot:slots_)if(slot.key==key&&slot.tex){
         slot.use=++serial_;
-        const auto factor=std::min(w/slot.w,h/slot.h);
-        const auto iw=slot.w*factor,ih=slot.h*factor;
-        gfx::image(slot.tex,x+(w-iw)*.5f,y+(h-ih)*.5f,iw,ih,std::min(radius,std::min(iw,ih)*.25f));
+        const auto fitted=fit_cover({x,y,w,h},slot.w,slot.h);
+        gfx::image(slot.tex,fitted.x,fitted.y,fitted.w,fitted.h,std::min(radius,std::min(fitted.w,fitted.h)*.25f));
         return true;
     }
     return false;

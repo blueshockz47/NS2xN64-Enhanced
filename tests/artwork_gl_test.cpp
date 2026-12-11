@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "artwork/gallery.h"
+#include "artwork/layout.h"
 #include "render.h"
 #include <cassert>
 #include <cstdio>
@@ -15,6 +16,10 @@ static std::array<uint8_t,4> sample(int x,int y){
  return px;
 }
 int main(int argc,char** argv){
+ constexpr auto wideList=fit_cover(ListCover,280,196),wideGrid=fit_cover(GridCover,280,196);
+ constexpr auto tallList=fit_cover(ListCover,320,460),tallGrid=fit_cover(GridCover,320,460);
+ static_assert(wideList.w>315&&wideList.h<=ListCover.h&&wideGrid.w==160&&wideGrid.h<128);
+ static_assert(tallList.h==ListCover.h&&tallList.w<ListCover.w&&tallGrid.h==128&&tallGrid.w<160);
  assert(argc>=3);
  assert(gfx::init("assets/fonts/OpenSans-Regular.ttf",1280,720));
  gfx::motion(false);
@@ -55,7 +60,8 @@ int main(int argc,char** argv){
    gfx::begin();
    assert(!gallery.draw("Missing.z64",false,30,20,168,210,14));
    assert(!gallery.draw(list.front(),false,30,20,168,210,14)); // LRU eviction
-   gallery.suspend();
+   gallery.release_textures();
+   assert(!gallery.draw(list[29],true,30,20,168,210,14));
  }
  gfx::end();
  puts("PASS: real GLES artwork upload, fit, rounded alpha edges, rapid movement, and fixed-size texture eviction");

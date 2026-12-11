@@ -1,4 +1,5 @@
 #include "artwork/gallery.h"
+#include "artwork/layout.h"
 #ifdef __SWITCH__
 #include <curl/curl.h>
 #endif
@@ -336,6 +337,7 @@ static std::vector<std::string> local_games(){
   auto* d=opendir(base.c_str());if(!d)continue;
   for(;scanned<8192&&games.size()<1024;scanned++){
     const auto* e=readdir(d);if(!e)break;
+    if(sub.empty()&&(std::string_view(e->d_name)=="covers"||std::string_view(e->d_name)=="Covers"))continue;
     const std::string rel=sub.empty()?e->d_name:sub+"/"+e->d_name;
     if(!ns2art::safe_path(rel))continue;
     std::string p=std::string(romDir)+"/"+rel;struct stat st{};
@@ -369,8 +371,10 @@ static bool change_mode(int dir){
  if(!ns64::writeDisplay(displayPath,next))return false;
  displayMode=next;return true;
 }
+enum NasRow { NasHost=1,NasShare,NasFolder,NasUser,NasPassword,NasDomain,NasSave,NasDownload,NasMissing,NasEnd };
 static constexpr const char* names[]={
- "Game display","NAS IPv4 address","Share name","Folder (optional)","Username","Password","Domain (optional)","Save NAS settings"
+ "Game display","NAS IPv4 address","Share name","Folder (optional)","Username","Password","Domain (optional)","Save NAS settings",
+ "Download Covers from SMB","Download Missing Covers"
 };
 static std::array<std::string*,6> edit_fields(ns2smb::Config& cfg){
  return {&cfg.host,&cfg.share,&cfg.folder,&cfg.user,&cfg.password,&cfg.domain};
@@ -409,11 +413,11 @@ static void launch_hint(unsigned alpha,bool sideways=false){
  keycap(400,345,sideways?161:108,sideways?"SL + SR + Stick":"L3 + R3",true,alpha);
  gfx::text(sideways?577:523,344,23,opacity(white,alpha),"Open in-game menu",sideways?283:337);
 }
-static void menu_row(int y,const char* name,const std::string& value,bool selected){
- gfx::panel(260,y,760,41,10,selected?0x392463ef:0x241839df,selected);
+static void menu_row(int y,const char* name,const std::string& value,bool selected,bool compact=false){
+ gfx::panel(260,y,760,compact?36:41,10,selected?0x392463ef:0x241839df,selected);
  if(selected)gfx::panel(265,y+9,3,23,1,0xc3acffff);
- gfx::text(281,y+6,21,white,name,255);
- gfx::text(554,y+8,17,value.empty()?muted:lilac,value.empty()?"Not set":value,448);
+ gfx::text(281,y+(compact?5:6),compact?18:21,white,name,compact?292:255);
+ gfx::text(compact?590:554,y+(compact?6:8),compact?16:17,value.empty()?muted:lilac,value.empty()?"Not set":value,compact?408:448);
 }
 static void centered(int,int,int,int,unsigned,const std::string&);
 static constexpr int displayTab=0,audioTab=1,controlsTab=2,nasTab=3;
@@ -466,10 +470,11 @@ static void settings(ns2smb::Config& cfg,int tab,int selected,const std::string&
    }
  }else{
    const auto a=edit_fields(cfg);
-   for(int i=1;i<=7;i++){
-     std::string value=i==7?"Save and return to the library":*a[i-1];
-     if(i==5&&!value.empty())value="Set (hidden)";
-     menu_row(209+(i-1)*47,names[i],value,i==selected);
+   for(int i=NasHost;i<NasEnd;i++){
+     std::string value=i==NasSave?"Save and return to the library":i==NasDownload?"Download and refresh saved covers":
+         i==NasMissing?"Only covers not already on SD":*a[i-1];
+     if(i==NasPassword&&!value.empty())value="Set (hidden)";
+     menu_row(204+(i-1)*41,names[i],value,i==selected,true);
    }
  }
  gfx::text(261,587,17,lilac,msg,757);
@@ -622,6 +627,20 @@ static void brand(){
  gfx::text(127+gfx::key_width(30,"NS2x")+1,23,30,aqua,"N64",120);
  gfx::text(129,56,12,lilac,"NINTENDO 64 LIBRARY  /  SWITCHNEST",478);
 }
+static void grid_title(int x,int y,int width,const std::string& path){
+ auto title=ns2art::leaf(path);
+ if(title.size()>=4)title.resize(title.size()-4);
+ if(gfx::key_width(19,title)<=width){
+   gfx::text(x,y,19,white,title,width);return;
+ }
+ size_t split=title.rfind(' ');
+ while(split!=std::string::npos&&split>0&&gfx::key_width(19,title.substr(0,split))>width)
+   split=title.rfind(' ',split-1);
+ if(split!=std::string::npos&&split){
+   gfx::text(x,y,19,white,title.substr(0,split),width);
+   gfx::text(x,y+24,19,white,title.substr(split+1),width);
+ }else gfx::text(x,y,19,white,title,width);
+}
 static void library(const std::vector<std::string>& list,int tab,int selection,int first,const std::string& status,const Queue* q,const std::string& query={},bool grid=false,ns2art::Gallery* artwork=nullptr){
  using namespace ns2ui;
  const bool nas=tab==3;
@@ -666,12 +685,13 @@ static void library(const std::vector<std::string>& list,int tab,int selection,i
      const int x=gridX(n%libraryColumns),y=gridY(n/libraryColumns);
      gfx::panel(x,y,gridW,gridH,23,active?0x684ba1eb:0x3a2d5ade,active);
      if(active)gfx::panel(x+3,y+42,3,77,1,aqua);
-     gfx::panel(x+17,y+18,120,132,14,0x503674f0);
-     if(!artwork||!artwork->draw(list[at],nas,x+23,y+23,108,122,10))centered(x+17,y+64,120,32,lilac,"N64");
-     gfx::text(x+153,y+23,21,white,ns2art::leaf(list[at]),gridW-169);
-     gfx::text(x+153,y+53,15,muted,nas?"Network library":"SD card library",gridW-169);
-     source_tag(x+153,y+88,nas);
-     if(active)gfx::text(x+153,y+122,14,aqua,"A  Game options",gridW-169);
+     gfx::panel(x+13,y+15,170,138,14,0x503674f0);
+     constexpr auto g=ns2art::GridCover;
+     if(!artwork||!artwork->draw(list[at],nas,x+g.x,y+g.y,g.w,g.h,10))centered(x+13,y+64,170,32,lilac,"N64");
+     grid_title(x+195,y+20,gridW-210,list[at]);
+     gfx::text(x+195,y+73,15,muted,nas?"Network library":"SD card library",gridW-210);
+     source_tag(x+195,y+101,nas);
+     if(active)gfx::text(x+195,y+132,14,aqua,"A  Game options",gridW-210);
    }else{
      const int y=246+n*44;
      gfx::panel(36,y,796,40,13,active?0x684ba1eb:0x3a2d5ade,active);
@@ -685,9 +705,10 @@ static void library(const std::vector<std::string>& list,int tab,int selection,i
    gfx::panel(842,246,4,rail,2,0x8c79b095);
    gfx::panel(842,246+(rail-thumb)*first/std::max(1,size-libraryListRows),4,thumb,2,aqua);
    gfx::panel(861,246,383,348,23,0x3a2d5ade);
-   gfx::panel(967,260,170,237,17,0x503674f0);
-   if(!artwork||!artwork->draw(list[selection],nas,973,266,158,225,12)){
-     centered(967,333,170,46,lilac,"N64");
+   gfx::panel(877,260,351,237,17,0x503674f0);
+   constexpr auto g=ns2art::ListCover;
+   if(!artwork||!artwork->draw(list[selection],nas,g.x,g.y,g.w,g.h,13)){
+     centered(877,333,351,46,lilac,"N64");
      if(artwork)centered(877,427,351,15,muted,artwork->hint(list[selection],nas));
    }
    centered(873,509,359,20,white,ns2art::leaf(list[selection]));
@@ -781,10 +802,11 @@ static std::string menu_key(const std::string& item){
  snprintf(key,sizeof key,"%016llx",(unsigned long long)ns64::game_id(reinterpret_cast<const uint8_t*>(item.data()),item.size()));
  return key;
 }
-static ns2art::Sources cover_sources(bool net,bool http){
+static ns2art::Sources cover_sources(bool net,bool http,bool batch=false){
  ns2art::Sources s;
  std::string root=dataDir;
- s.local_dir=root+"/covers";
+ s.local_dir=std::string(romDir)+"/covers";
+ s.legacy_local_dir=root+"/covers";
  s.cache_dir=root+"/artwork-cache";
  std::array<char,4097> content{};
  if(auto* f=fopen((root+"/artwork.conf").c_str(),"rb")){
@@ -802,7 +824,8 @@ static ns2art::Sources cover_sources(bool net,bool http){
      smb.folder.clear();
      s.config.share=smb.share;
      s.cache_scope=smb.user+"@"+smb.domain;
-     if(net)s.smb=[smb](const std::string& path,ns2art::Bytes& data,const ns2art::Cancel& stop){
+     if(net&&batch)s.smb=ns2smb::artwork_reader(smb);
+     else if(net)s.smb=[smb](const std::string& path,ns2art::Bytes& data,const ns2art::Cancel& stop){
        return ns2smb::read_art(smb,path,data,stop);
      };
    }
@@ -810,6 +833,19 @@ static ns2art::Sources cover_sources(bool net,bool http){
  if(s.config.http_base.empty()&&!s.config.host.empty())s.config.http_base="http://"+s.config.host+":8095";
  if(http)s.http=ns2art::http_get;
  return s;
+}
+static void cover_progress(const Queue& q,bool missing){
+ gfx::panel(0,0,1280,720,0,0x080612ae);
+ gfx::panel(302,220,676,270,24,0x282044ff,true);
+ gfx::text(337,244,27,white,missing?"Downloading missing covers":"Downloading covers from SMB");
+ gfx::text(337,290,17,muted,"Saving PNGs to /roms/n64/covers/");
+ const uint64_t count=q.total.load(), done=q.read.load();
+ gfx::panel(338,333,604,13,6,0x574677ff);
+ if(count&&done)gfx::panel(338,333,604.f*std::min(done,count)/count,13,6,aqua);
+ const auto note=q.cancel.load()?"Cancelling after the current operation...":
+     count?std::to_string(done)+" / "+std::to_string(count)+" covers checked":"Checking SD and NAS libraries...";
+ gfx::text(337,365,19,lilac,note,610);
+ if(!q.cancel)binding(337,421,171,"B","Cancel");
 }
 int main(){
  if(R_FAILED(romfsInit()))return 1;
@@ -853,6 +889,8 @@ int main(){
  std::string stateStatus,pauseStatus;
  StateSlots slots{};
  ns2smb::Config draft;
+ bool coverTask=false,coverMissing=false,nasScanFailed=false;
+ ns2art::BatchReport coverReport;
  auto repeatAt=steady_clock::now(),saveAt=repeatAt,launchAt=repeatAt,paceAt=repeatAt;
  auto pageAt=repeatAt;ns2ui::ExitConfirm exitConfirm;
  const auto filter=[&](){
@@ -890,6 +928,33 @@ int main(){
    }else q.run(false,[&](){q.names=local_games();return true;});
    artwork.suspend();task=true;
  };
+ const auto downloadCovers=[&](bool missing){
+   auto sources=cover_sources(net,http,true);
+   ns2smb::Config romSmb;
+   if(!sources.config.enabled||!sources.smb||!load_config(romSmb)){
+     settingsMsg="Save working SMB settings first. Cover downloads require SMB access.";
+     return;
+   }
+   coverTask=true;coverMissing=missing;coverReport={};nasScanFailed=false;
+   artwork.suspend();
+   q.run(false,[&,sources,romSmb,missing](){
+     while(!q.cancel&&!artwork.idle())std::this_thread::sleep_for(milliseconds(10));
+     if(q.cancel)return false;
+     const auto local=local_games();
+     std::vector<std::string> remote;
+     nasScanFailed=!ns2smb::games(romSmb,remote,&q.cancel);
+     if(q.cancel)return false;
+     if(nasScanFailed)remote=network; // use the last known list if ROM scanning failed
+     mkdir("sdmc:/roms",0777);
+     mkdir(romDir,0777);
+     std::vector<ns2art::Query> jobs;
+     jobs.reserve(local.size()+remote.size());
+     for(const auto& item:local)jobs.push_back(ns2art::library_query("n64",item,"Nintendo 64",false));
+     for(const auto& item:remote)jobs.push_back(ns2art::library_query("n64",item,"Nintendo 64",true));
+     coverReport=ns2art::download_smb(sources,jobs,missing?ns2art::BatchMode::Missing:ns2art::BatchMode::All,q.cancel,&q.read,&q.total);
+     return true;
+   });
+ };
  const auto nasTransfer=[&](bool copy,bool openCatalog=false){
    ns2smb::Config conf;
    if(!net||!load_config(conf)){msg="Press Y for NAS / SMB settings.";return;}
@@ -906,7 +971,7 @@ int main(){
    artwork.suspend();task=true;
  };
  const auto start_game=[&](std::vector<uint8_t>& rom,const ns64::CheatPatch* active){
-   artwork.suspend();
+   artwork.release_textures();
    if(!boot(rom,ns2art::leaf(pending),active))return false;
    remember_recent();fpsFrom=0;videoFps=-1;stateSlot=0;showStates=false;confirmState=0;
    launchAt=paceAt=steady_clock::now();measured=0;lastPresented=0;oldHint=false;oldPaused=false;pace="Measuring emulation pace...";
@@ -1107,6 +1172,21 @@ int main(){
      if(showNasActions)game_actions(pending,nas(),patchAvailable,patchEnabled);
      gfx::present();svcSleepThread(15000000);continue;
    }
+   if(coverTask){
+     if(down&HidNpadButton_B)q.cancel=true;
+     if(!q.done){
+       gfx::begin();cover_progress(q,coverMissing);gfx::present();svcSleepThread(15000000);continue;
+     }
+     if(q.worker.joinable())q.worker.join();
+     coverTask=false;
+     artwork.refresh(cover_sources(net,http),false);
+     const std::string summary=std::to_string(coverReport.saved)+" saved, "+std::to_string(coverReport.kept)+
+       " kept, "+std::to_string(coverReport.missing)+" not found, "+std::to_string(coverReport.failed)+" failed.";
+     settingsMsg=q.cancel?"Cancelled. "+summary:!q.ok?"Could not start the cover download.":
+         coverReport.unavailable?"SMB unavailable. "+summary:coverReport.limited?"512 MiB limit reached. "+summary:
+         nasScanFailed?"NAS ROM scan incomplete. "+summary:summary;
+     gfx::begin();settings(draft,settingsPage,setting,settingsMsg,showMapping);gfx::present();svcSleepThread(15000000);continue;
+   }
    if(showSettings){
      if(down&HidNpadButton_B){
        if(showMapping){showMapping=false;setting=1;settingsMsg.clear();}
@@ -1172,13 +1252,20 @@ int main(){
            }
          }
        }else{
-         if(down&HidNpadButton_AnyUp)setting=setting==1?7:setting-1;
-         if(down&HidNpadButton_AnyDown)setting=setting==7?1:setting+1;
+         if(down&HidNpadButton_AnyUp)setting=setting==NasHost?NasEnd-1:setting-1;
+         if(down&HidNpadButton_AnyDown)setting=setting==NasEnd-1?NasHost:setting+1;
          if(down&HidNpadButton_A){
-           if(setting==7){
+           if(setting==NasSave){
              if(ns64::writeSmb(smbPath,draft)){
                showSettings=false;draft={};msg="NAS settings saved.";artwork.refresh(cover_sources(net,http),false);if(nas())refresh();
              }else settingsMsg="Check IPv4 address, share, user and password. Make sure SD is writable.";
+           }else if(setting==NasDownload||setting==NasMissing){
+             const bool missing=setting==NasMissing;
+             ns2smb::Config current;
+             if(!load_config(current)||std::tie(current.host,current.share,current.folder,current.user,current.password,current.domain)!=
+                std::tie(draft.host,draft.share,draft.folder,draft.user,draft.password,draft.domain))
+               settingsMsg="Save NAS settings first, then reopen Settings to download.";
+             else downloadCovers(missing);
            }else{
              auto fields=edit_fields(draft);if(edit_keyboard(setting,*fields[setting-1]))settingsMsg="Select Save NAS settings when finished.";sampled(true);
            }
@@ -1237,6 +1324,7 @@ int main(){
    }
    gfx::begin();if(!task&&!showNasActions)artwork.frame(listing,selection,first,grid?ns2ui::libraryColumns*ns2ui::libraryRows:0,nas());library(listing,tab,selection,first,!task&&!showNasActions&&exitConfirm.pending(duration_cast<nanoseconds>(now.time_since_epoch()).count())?"Press B again to exit":msg,task?&q:nullptr,query,grid,&artwork);if(showNasActions)game_actions(pending,nas(),patchAvailable,patchEnabled);gfx::present();svcSleepThread(15000000);
  }
+ q.cancel=true;if(q.worker.joinable())q.worker.join();
  close_game();
  }
  gfx::end();if(http)curl_global_cleanup();if(net)socketExit();romfsExit();return 0;

@@ -27,6 +27,7 @@ public:
     ~Gallery();
     void refresh(Sources,bool force);
     void suspend();
+    void release_textures();
     bool idle() const { return loader_.idle(); }
     void frame(const std::vector<std::string>&,int selected,int first,int count,bool nas);
     const char* hint(const std::string&,bool nas) const;

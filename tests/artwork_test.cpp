@@ -25,7 +25,7 @@ static Result await(Loader& loader) {
     return {};
 }
 static void check(const Result& r,int red) {
-    assert(r.image.w==192&&r.image.h==240&&r.image.rgba.size()==192*240*4);
+    assert(r.image.w==204&&r.image.h==256&&r.image.rgba.size()==204*256*4);
     assert(r.image.rgba[0]==red&&r.image.rgba[3]==255);
 }
 int main(int argc,char** argv){
@@ -58,7 +58,7 @@ int main(int argc,char** argv){
     assert(get("/huge.png")==Fetch::TooLarge&&payload.empty());
     assert(get("/denied.png")==Fetch::Denied&&payload.empty());
     assert(get("/large.png")==Fetch::Found&&payload.size()>9*1024*1024);
-    assert(decode(payload,img)&&img.w==192&&img.h==186);
+    assert(decode(payload,img)&&img.w==263&&img.h==256);
     stop=true;assert(get("/bad.png")==Fetch::Unavailable);stop=false;
     const auto make=[&]{
         Sources sources;
@@ -136,12 +136,64 @@ int main(int argc,char** argv){
         Loader loader(sources);
         assert(loader.submit("large",{"n64","Large.z64","Nintendo 64"}));
         const auto deep=await(loader);
-        assert(deep.image.w==192&&deep.image.h==186);
+        assert(deep.image.w==263&&deep.image.h==256);
         const auto cached=*fs::directory_iterator(root/"large-cache");
         assert(cached.file_size()<512*1024);
         Image reduced;
         assert(decode(from(cached.path()),reduced)&&reduced.rgba==deep.image.rgba);
     }
+    {
+        auto sources=make();
+        sources.local_dir=(root/"roms"/"n64"/"covers").string();
+        sources.cache_dir=(root/"managed-cache").string();
+        fs::create_directories(root/"roms"/"n64"/"covers");
+        fs::create_directories(root/"roms"/"n64"/"outside");
+        fs::create_directory_symlink(root/"roms"/"n64"/"outside",root/"roms"/"n64"/"covers"/"Link");
+        const auto dest=root/"roms"/"n64"/"covers";
+        fs::copy_file(root/"reference.png",dest/"Manual.png");
+        Cancel stopNow{false};
+        std::atomic<uint64_t> done{0},total{0};
+        unsigned reads=0;
+        bool revision=false;
+        sources.smb=[&](const auto& path,auto& out,const auto&) {
+            ++reads;
+            if(path=="Artwork/n64/Region/Shared.png"){out=revision?alternate:png;return Fetch::Found;}
+            if(path=="Artwork/n64/Broken.png"){out={1,2,3};return Fetch::Found;}
+            return Fetch::Missing;
+        };
+        sources.http=[](const auto&,auto&,const auto&){assert(!"bulk must use SMB only");return Fetch::Unavailable;};
+        const auto task=[](auto file,bool nas=false){return library_query("n64",file,"Nintendo 64",nas);};
+        const std::vector<Query> batch={task("Region/Shared.z64"),task("Nintendo 64/Region/Shared.v64",true),
+            task("Manual.z64"),task("NoCover.z64"),task("Broken.z64"),task("Link/Unsafe.z64")};
+        auto report=download_smb(sources,batch,BatchMode::Missing,stopNow,&done,&total);
+        assert(report.saved==1&&report.kept==1&&report.missing==1&&report.failed==2&&done==5&&total==5);
+        assert(from(dest/"Region"/"Shared.png")==png&&from(dest/"Manual.png")==png);
+        assert(fs::is_empty(root/"roms"/"n64"/"outside"));
+        assert(!fs::exists(dest/"Broken.png")&&!fs::exists(dest/"NoCover.png"));
+        const unsigned prior=reads;revision=true;
+        const std::vector<Query> one={batch.front()};
+        report=download_smb(sources,one,BatchMode::Missing,stopNow);
+        assert(report.kept==1&&report.saved==0&&reads==prior&&from(dest/"Region"/"Shared.png")==png);
+        report=download_smb(sources,one,BatchMode::All,stopNow);
+        assert(report.saved==1&&from(dest/"Region"/"Shared.png")==alternate);
+        fs::copy_file(root/"reference.png",dest/"Region"/"Shared.png",fs::copy_options::overwrite_existing);
+        report=download_smb(sources,one,BatchMode::All,stopNow);
+        assert(report.kept==1&&from(dest/"Region"/"Shared.png")==png); // manually edited PNG
+        sources.smb=[&](auto&,auto&,const auto&){stopNow=true;return Fetch::Unavailable;};
+        report=download_smb(sources,{task("Cancelled.z64")},BatchMode::Missing,stopNow);
+        assert(report.cancelled&&!fs::exists(dest/"Cancelled.png"));
+        stopNow=false;
+        sources.smb=[](auto&,auto&,const auto&){return Fetch::Unavailable;};
+        report=download_smb(sources,{task("Unavailable.z64"),task("Untried.z64")},BatchMode::Missing,stopNow,&done,&total);
+        assert(report.unavailable&&report.failed==1&&done==1&&total==2);
+        // The downloaded file is found by normal on-demand loading even
+        // without any active artwork transport or pre-existing app cache.
+        sources.smb={};sources.http={};
+        Loader loader(sources);
+        assert(loader.submit("offline",one.front()));
+        check(await(loader),224);
+    }
+    puts("PASS: SMB-only batch to user SD, exact originals, offline reuse, deduplication, protected edits, refresh and cancellation");
     curl_global_cleanup();
     puts("PASS: large 9+ MiB HTTP PNG, Adam7 equivalence, compact thumbnail and errors; PNG limits, encoded HTTP, blocked redirects, nested SMB fallback, cache restart/TTL/offline refresh, local priority, and worker cancellation");
 }

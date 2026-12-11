@@ -11,9 +11,13 @@
 #include <fcntl.h>
 #include <png.h>
 #include <sstream>
+#include <unordered_set>
 #include <string_view>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
 
 namespace ns2art {
 bool safe_path(const std::string& p) {
@@ -235,16 +239,16 @@ static void prune(const std::string& dir,const std::string& keep){
     std::sort(files.begin(),files.end(),[](auto& a,auto& b){return a.mtime<b.mtime;});
     size_t count=files.size();
     for(const auto& item:files){
-        if(size<=64u*1024*1024&&count<=512)break;
+        if(size<=128u*1024*1024&&count<=2048)break;
         if(item.path!=keep&&unlink(item.path.c_str())==0){size-=item.bytes;--count;}
     }
 }
-static void disk_write(const std::string& dir,const std::string& path,const Bytes& bytes){
-    if(dir.empty())return;
-    if(mkdir(dir.c_str(),0777)!=0&&errno!=EEXIST)return;
-    struct stat st{};if(lstat(dir.c_str(),&st)!=0||!S_ISDIR(st.st_mode))return;
+static bool disk_write(const std::string& dir,const std::string& path,const Bytes& bytes,bool replace=true){
+    if(dir.empty())return false;
+    if(mkdir(dir.c_str(),0777)!=0&&errno!=EEXIST)return false;
+    struct stat st{};if(lstat(dir.c_str(),&st)!=0||!S_ISDIR(st.st_mode))return false;
     auto tmp=join(dir,".artwork-part-XXXXXX");
-    const auto fd=mkstemp(tmp.data());if(fd<0)return;
+    const auto fd=mkstemp(tmp.data());if(fd<0)return false;
     size_t pos=0;
     while(pos<bytes.size()){
         const auto n=write(fd,bytes.data()+pos,bytes.size()-pos);
@@ -255,19 +259,154 @@ static void disk_write(const std::string& dir,const std::string& path,const Byte
     const bool ready=pos==bytes.size()&&fsync(fd)==0;
     const bool closed=close(fd)==0;
     const auto backup=path+".old";
+    bool installed=false;
     if(ready&&closed){
-      if(rename(tmp.c_str(),path.c_str())==0)unlink(backup.c_str());
+      if(!replace){
+#ifdef __SWITCH__
+        char src[FS_MAX_PATH]{},dst[FS_MAX_PATH]{};
+        FsFileSystem *a=nullptr,*b=nullptr;
+        if(fsdevTranslatePath(tmp.c_str(),&a,src)==0&&fsdevTranslatePath(path.c_str(),&b,dst)==0&&a&&a==b)
+            installed=R_SUCCEEDED(fsFsRenameFile(a,src,dst));
+#else
+        installed=link(tmp.c_str(),path.c_str())==0;
+#endif
+      }else if(rename(tmp.c_str(),path.c_str())==0){installed=true;unlink(backup.c_str());}
       else if(lstat(path.c_str(),&st)==0&&S_ISREG(st.st_mode)){
-        // libnx/FAT can refuse replacement. Cache is disposable, but a failed
-        // refresh must not replace an older valid image with a partial write.
+        // Keep a valid copy if the SD filesystem refuses replacement.
         unlink(backup.c_str());
         if(rename(path.c_str(),backup.c_str())==0){
             if(rename(tmp.c_str(),path.c_str())!=0)rename(backup.c_str(),path.c_str());
-            else unlink(backup.c_str());
+            else{installed=true;unlink(backup.c_str());}
         }
       }
     }
-    unlink(tmp.c_str());prune(dir,path);
+    unlink(tmp.c_str());
+    return installed;
+}
+Query library_query(std::string platform,std::string rom,std::string folder,bool nas){
+    if(nas){
+        const auto at=rom.find('/');
+        if(at!=std::string::npos){
+            const auto part=rom.substr(0,at);
+            if(part==platform||part==folder)rom.erase(0,at+1);
+        }
+    }
+    return {std::move(platform),std::move(rom),std::move(folder)};
+}
+static std::vector<std::string> stems(const Query& q,const Config& c) {
+    if(!safe_path(q.rom)||!safe_path(q.platform)||q.platform.find('/')!=std::string::npos)return {};
+    auto stem=q.rom;
+    const auto dot=stem.rfind('.');
+    if(dot==std::string::npos||dot<=stem.size()-leaf(stem).size())return {};
+    stem.resize(dot);stem+=".png";
+    if(!safe_path(stem))return {};
+    if(c.flat&&stem!=leaf(stem))return {stem,leaf(stem)};
+    return {stem};
+}
+static std::vector<std::string> smb_candidates(const Config& c,const Query& q,const std::string& p){
+    std::vector<std::string> paths{join(c.directory,join(q.platform,p))};
+    const auto& folder=q.platform_folder;
+    if(!folder.empty()&&folder!=q.platform&&safe_path(folder)&&folder.find('/')==std::string::npos)
+        paths.push_back(join(c.directory,join(folder,p)));
+    paths.push_back(join(c.directory,p));
+    return paths;
+}
+static bool ensure_folder(const std::string& path){
+    if(mkdir(path.c_str(),0777)!=0&&errno!=EEXIST)return false;
+    struct stat st{};
+    return lstat(path.c_str(),&st)==0&&S_ISDIR(st.st_mode);
+}
+static std::string output_dir(const std::string& root,const std::string& relative){
+    if(!ensure_folder(root))return {};
+    std::string current=root;
+    for(size_t off=0;;){
+        const auto at=relative.find('/',off);
+        if(at==std::string::npos)return current;
+        current+="/"+relative.substr(off,at-off);
+        if(!ensure_folder(current))return {};
+        off=at+1;
+    }
+}
+static Bytes cover_stamp(const Bytes& data){
+    uint64_t hash=14695981039346656037ull;
+    for(const auto byte:data){hash^=byte;hash*=1099511628211ull;}
+    char id[64];
+    const int size=snprintf(id,sizeof id,"NS2Cover:%016llx:%016llx",
+                            (unsigned long long)data.size(),(unsigned long long)hash);
+    return Bytes(id,id+size);
+}
+BatchReport download_smb(const Sources& s,const std::vector<Query>& queries,BatchMode mode,const Cancel& stop,
+                         std::atomic<uint64_t>* completed,std::atomic<uint64_t>* total) {
+    BatchReport out;
+    if(completed)*completed=0;
+    if(total)*total=0;
+    if(!s.config.enabled||!s.smb||s.cache_dir.empty()||s.local_dir.empty()){out.unavailable=true;return out;}
+    struct Entry {const Query* query;std::vector<std::string> paths;};
+    std::vector<Entry> list;
+    std::unordered_set<std::string> unique;
+    for(const auto& q:queries){
+        if(stop||list.size()>=2048)break;
+        auto paths=stems(q,s.config);
+        if(paths.empty())continue;
+        // FAT is case insensitive; de-duplicate destinations as well as ROM aliases.
+        std::string folded=paths.front();
+        for(char& a:folded)if(a>='A'&&a<='Z')a+=32;
+        if(unique.insert(folded).second)list.push_back({&q,std::move(paths)});
+    }
+    if(total)*total=list.size();
+    uint64_t processed=0,bytes_saved=0;
+    constexpr uint64_t Cap=512ull*1024*1024;
+    for(const auto& entry:list){
+        if(stop)break;
+        const auto dir=output_dir(s.local_dir,entry.paths.front());
+        if(dir.empty()){++out.failed;if(completed)*completed=++processed;continue;}
+        const auto dest=join(s.local_dir,entry.paths.front());
+        auto stampQuery=*entry.query;stampQuery.rom=entry.paths.front();
+        const auto marks=join(s.cache_dir,"managed");
+        const auto marker=join(marks,cache_name(s,stampQuery)+".id");
+        struct stat st{};
+        const bool exists=lstat(dest.c_str(),&st)==0;
+        Bytes bytes,original;
+        bool managed=false;
+        if(exists&&mode==BatchMode::All&&S_ISREG(st.st_mode)&&disk_read(dest,original)&&disk_read(marker,bytes))
+            managed=cover_stamp(original)==bytes;
+        if(exists&&!managed){++out.kept;if(completed)*completed=++processed;continue;}
+        if(!exists&&errno!=ENOENT){++out.failed;if(completed)*completed=++processed;continue;}
+        Bytes previous;if(managed)previous=cover_stamp(original);
+        Bytes{}.swap(original);
+        Image image;
+        bool got=false,bad=false;
+        for(const auto& stem:entry.paths){
+            for(const auto& remote:smb_candidates(s.config,*entry.query,stem)){
+                if(stop)break;
+                bytes.clear();
+                const auto answer=s.smb(remote,bytes,stop);
+                if(stop)break;
+                if(answer==Fetch::Unavailable||answer==Fetch::Denied){out.unavailable=true;break;}
+                if(answer==Fetch::TooLarge){bad=true;continue;}
+                if(answer!=Fetch::Found)continue;
+                if(!decode(bytes,image,&stop)){bad=true;continue;}
+                got=true;break;
+            }
+            if(got||out.unavailable||stop)break;
+        }
+        if(stop)break;
+        if(got){
+            const auto signature=cover_stamp(bytes);
+            if(managed&&previous==signature)++out.kept;
+            else if(bytes.size()>Cap-bytes_saved){out.limited=true;break;}
+            else if(managed&&(!disk_read(dest,original)||cover_stamp(original)!=previous))++out.kept;
+            else if(!stop&&disk_write(dir,dest,bytes,managed)){
+                ++out.saved;bytes_saved+=bytes.size();
+                if(ensure_folder(s.cache_dir)&&ensure_folder(marks))disk_write(marks,marker,signature);
+            }else if(!stop)++out.failed;
+        }else if(bad||out.unavailable)++out.failed;
+        else ++out.missing;
+        if(completed)*completed=++processed;
+        if(out.unavailable)break; // no per-game retries when disconnected
+    }
+    out.cancelled=stop;
+    return out;
 }
 Loader::Loader(Sources s):sources_(std::move(s)) {
     try{thread_=std::thread([this]{run();});}
@@ -314,22 +453,17 @@ void Loader::run(){
 }
 Result Loader::resolve(const Job& job,const Sources& s) {
     Result r{job.key,{},false};
-    if(!safe_path(job.query.rom)||!safe_path(job.query.platform)||job.query.platform.find('/')!=std::string::npos)return r;
-    auto stem=job.query.rom;
-    const auto dot=stem.rfind('.');
-    if(dot==std::string::npos||leaf(stem).front()=='.'||dot<stem.size()-leaf(stem).size())return r;
-    stem.resize(dot);stem+=".png";
-    if(!safe_path(stem))return r;
     const auto& c=s.config;
+    const auto paths=stems(job.query,c);
+    if(paths.empty())return r;
     const auto& platform=c.http_platform.empty()?job.query.platform:c.http_platform;
     const auto cache=s.cache_dir.empty()?std::string():join(s.cache_dir,cache_name(s,job.query));
     Bytes bytes;
     const auto now=std::chrono::steady_clock::now();
     if(job.refresh)smb_retry_=http_retry_={};
-    std::vector<std::string> paths={stem};
-    if(c.flat&&stem!=leaf(stem))paths.push_back(leaf(stem));
     // Locally supplied PNGs override downloads, without creating or changing files.
-    for(const auto& p:paths)if(!s.local_dir.empty()&&disk_read(join(s.local_dir,p),bytes)&&decode(bytes,r.image,&cancel_,&r.problem))return r;
+    for(const auto* local:{&s.local_dir,&s.legacy_local_dir})
+        for(const auto& p:paths)if(!local->empty()&&disk_read(join(*local,p),bytes)&&decode(bytes,r.image,&cancel_,&r.problem))return r;
     time_t updated=0;
     const auto wall=time(nullptr);
     if(!cache.empty()&&!job.refresh&&disk_read(cache,bytes,&updated)&&wall>=updated&&wall-updated<24*3600&&decode(bytes,r.image,&cancel_,&r.problem))return r;
@@ -348,7 +482,7 @@ Result Loader::resolve(const Job& job,const Sources& s) {
             if(answer==Fetch::TooLarge){r.problem=Problem::TooLarge;continue;}
             if(answer==Fetch::Denied){if(r.problem==Problem::Missing)r.problem=Problem::Denied;continue;}
             if(answer==Fetch::Found&&decode(bytes,r.image,&cancel_,&r.problem)){
-                if(!cache.empty()&&!cancel_){Bytes thumb;if(write_thumbnail(r.image,thumb))disk_write(s.cache_dir,cache,thumb);}
+                if(!cache.empty()&&!cancel_){Bytes thumb;if(write_thumbnail(r.image,thumb)&&!cancel_&&disk_write(s.cache_dir,cache,thumb))prune(s.cache_dir,cache);}
                 return true;
             }
         }
@@ -360,12 +494,7 @@ Result Loader::resolve(const Job& job,const Sources& s) {
             c.http_base+"/"+percent(join(c.http_root,p))
         };
         if(!c.http_base.empty()&&try_reader(s.http,http,http_retry_))return r;
-        std::vector<std::string> smb{join(c.directory,join(job.query.platform,p))};
-        const auto& folder=job.query.platform_folder;
-        if(!folder.empty()&&folder!=job.query.platform&&safe_path(folder)&&folder.find('/')==std::string::npos)
-            smb.push_back(join(c.directory,join(folder,p)));
-        smb.push_back(join(c.directory,p));
-        if(try_reader(s.smb,smb,smb_retry_))return r;
+        if(try_reader(s.smb,smb_candidates(c,job.query,p),smb_retry_))return r;
     }
     if(!cache.empty()&&!cancel_&&
        ((disk_read(cache,bytes)&&decode(bytes,r.image,&cancel_,&r.problem))||
