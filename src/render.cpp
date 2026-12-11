@@ -98,6 +98,7 @@ bool init(const char* file,int testWidth,int testHeight){
  if(rad==0.&&rect.z>1200.&&rect.w>700.){outColor=tint;return;}
  vec2 halfSize=rect.zw*.5;vec2 q=abs((local-.5)*rect.zw)-(halfSize-vec2(rad));
  float dist=length(max(q,0.))+min(max(q.x,q.y),0.)-rad;
+ if(mode==4){vec4 px=texture(tex0,uv);outColor=vec4(px.rgb,px.a*(1.-smoothstep(-.5,.65,dist)));return;}
  float edge=1.-smoothstep(-2.,-.3,dist);
  outColor=vec4(tint.rgb+vec3(.073,.065,.114)*(1.-local.y)+vec3(.13,.12,.19)*edge,tint.a*(1.-smoothstep(-.5,.65,dist)));})";
  GLuint v=shader(GL_VERTEX_SHADER,vs),f=shader(GL_FRAGMENT_SHADER,fs);
@@ -143,8 +144,9 @@ static void rect(float x,float y,float w,float h,float r,unsigned c,int mode,GLu
  if(mode<2){
    c=ns64::tint(c,themeIndex);
    glUniform4f(locTint,(c>>24)/255.f,((c>>16)&255)/255.f,((c>>8)&255)/255.f,(c&255)/255.f);
-   if(mode==0)glUniform1f(locRad,r);
+
  }
+ if(mode==0||mode==4)glUniform1f(locRad,r);
  glUniform1i(locMode,mode);
  if(texture)glBindTexture(GL_TEXTURE_2D,texture);
  glDrawArrays(GL_TRIANGLE_STRIP,0,4);
@@ -221,6 +223,9 @@ void text(float x,float y,int size,unsigned c,const std::string& str,float max){
 }
 GLuint target(){return fbo;}
 void game(unsigned w,unsigned h,bool flip){gw=std::min(w,gameSize.w);gh=std::min(h,gameSize.h);invert=flip;}
+void image(GLuint id,float x,float y,float w,float h,float r){
+ if(id&&w>0.f&&h>0.f)rect(x,y,w,h,r,0xffffffff,4,id);
+}
 void draw_game(){
  const auto v=ns64::viewport(fullViewport?ns64::Display::Full2x:displayMode,gw,gh);
  if(v.w<1280||v.h<720){glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);}

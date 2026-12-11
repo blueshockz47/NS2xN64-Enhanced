@@ -8,6 +8,7 @@
 #ifndef NS2N64_PARSE_ONLY
 #include <fcntl.h>
 #include <memory>
+#include <cerrno>
 #include <smb2/smb2.h>
 #include <smb2/libsmb2.h>
 #endif
@@ -36,6 +37,16 @@ static bool ipv4(std::string_view host){
   host.remove_prefix(split+1);
  }
  return false;
+}
+bool game_path(const std::string& name){
+ if(name.empty()||name.size()>720)return false;
+ std::string_view rest=name;
+ for(;;){
+   const auto at=rest.find('/');
+   if(at==std::string_view::npos)return game_name(std::string(rest));
+   if(!field(rest.substr(0,at)))return false;
+   rest.remove_prefix(at+1);
+ }
 }
 bool parse(const std::string& text,Config& out){
  if(text.empty()||text.size()>4096)return false;
@@ -87,16 +98,75 @@ static bool regular(const smb2_stat_64& st){
 bool games(const Config& cfg,std::vector<std::string>& names){
  names.clear();
  auto link=open_share(cfg);if(!link)return false;
- auto* c=link.get();auto* list=smb2_opendir(c,cfg.folder.c_str());if(!list)return false;
- for(unsigned scanned=0;scanned<8192&&names.size()<1024;++scanned){
-   const auto* entry=smb2_readdir(c,list);if(!entry)break;
-   if(entry->name&&regular(entry->st)&&game_name(entry->name))names.emplace_back(entry->name);
+ auto* c=link.get();
+ std::vector<std::pair<std::string,unsigned>> dirs{{"",0}};
+ unsigned scanned=0;
+ for(size_t i=0;i<dirs.size()&&scanned<8192&&names.size()<1024;i++){
+   auto [sub,depth]=dirs[i];
+   std::string root=cfg.folder;
+   if(!sub.empty())root+=(root.empty()?"":"/")+sub;
+   auto* dir=smb2_opendir(c,root.c_str());if(!dir){if(i==0)return false;continue;}
+   for(;scanned<8192&&names.size()<1024;scanned++){
+     const auto* entry=smb2_readdir(c,dir);if(!entry)break;
+     if(!entry->name||!field(entry->name))continue;
+     std::string path=sub.empty()?entry->name:sub+"/"+entry->name;
+     if(path.size()>720)continue;
+     if(entry->st.smb2_type==SMB2_TYPE_DIRECTORY&&!(entry->st.smb2_attributes&SMB2_FILE_ATTRIBUTE_REPARSE_POINT)&&depth<7&&dirs.size()<256)
+       dirs.emplace_back(std::move(path),depth+1);
+     else if(regular(entry->st)&&game_name(entry->name))names.push_back(std::move(path));
+   }
+   smb2_closedir(c,dir);
  }
- smb2_closedir(c,list);std::sort(names.begin(),names.end());return true;
+ std::sort(names.begin(),names.end());return true;
+}
+ns2art::Fetch read_art(const Config& cfg,const std::string& path,ns2art::Bytes& out,const ns2art::Cancel& stop){
+ using ns2art::Fetch;
+ out.clear();
+ if(stop||!ns2art::safe_path(path))return Fetch::Missing;
+ auto link=open_share(cfg);if(!link)return Fetch::Unavailable;
+ auto* c=link.get();
+ // Resolve each component from signed listings. This also distinguishes a
+ // missing cover from a connection failure without following reparse points.
+ std::string folder;
+ smb2_stat_64 st{};
+ for(size_t off=0;;){
+   const auto at=path.find('/',off);
+   const auto part=path.substr(off,at==std::string::npos?at:at-off);
+   auto* dir=smb2_opendir(c,folder.c_str());
+   if(!dir)return Fetch::Unavailable;
+   bool found=false;
+   for(unsigned scanned=0;!stop&&scanned<8192;scanned++){
+     const auto* entry=smb2_readdir(c,dir);if(!entry)break;
+     if(entry->name&&part==entry->name){st=entry->st;found=true;break;}
+   }
+   smb2_closedir(c,dir);
+   if(stop||!found||(st.smb2_attributes&SMB2_FILE_ATTRIBUTE_REPARSE_POINT))return Fetch::Missing;
+   if(at==std::string::npos)break;
+   if(st.smb2_type!=SMB2_TYPE_DIRECTORY)return Fetch::Missing;
+   folder=path.substr(0,at);off=at+1;
+ }
+ if(st.smb2_type!=SMB2_TYPE_FILE||st.smb2_size<33||st.smb2_size>ns2art::MaxPng)return Fetch::Missing;
+ out.resize(st.smb2_size);
+ auto* fd=smb2_open(c,path.c_str(),O_RDONLY);
+ if(!fd){out.clear();return Fetch::Unavailable;}
+ smb2_stat_64 initial{};
+ bool ok=smb2_fstat(c,fd,&initial)==0&&initial.smb2_type==SMB2_TYPE_FILE&&
+    !(initial.smb2_attributes&SMB2_FILE_ATTRIBUTE_REPARSE_POINT)&&initial.smb2_size==st.smb2_size;
+ size_t off=0;
+ for(;ok&&!stop&&off<out.size();){
+   const auto count=static_cast<uint32_t>(std::min<size_t>(64*1024,out.size()-off));
+   const auto got=smb2_pread(c,fd,out.data()+off,count,off);
+   if(got<1||static_cast<uint32_t>(got)>count){ok=false;break;}off+=size_t(got);
+ }
+ smb2_stat_64 after{};
+ ok=ok&&!stop&&off==out.size()&&smb2_fstat(c,fd,&after)==0&&st.smb2_size==after.smb2_size&&initial.smb2_mtime==after.smb2_mtime&&initial.smb2_mtime_nsec==after.smb2_mtime_nsec;
+ if(smb2_close(c,fd)!=0)ok=false;
+ if(!ok){out.clear();return Fetch::Unavailable;}
+ return Fetch::Found;
 }
 bool read_game(const Config& cfg,const std::string& name,std::vector<uint8_t>& bytes,
                std::atomic<uint64_t>* progress,std::atomic<uint64_t>* total,const std::atomic<bool>* cancel){
- bytes.clear();if(!game_name(name)||(cancel&&cancel->load()))return false;
+ bytes.clear();if(!game_path(name)||(cancel&&cancel->load()))return false;
  auto link=open_share(cfg);if(!link)return false;
  auto* c=link.get();
  const auto nameOnShare=cfg.folder.empty()?name:cfg.folder+"/"+name;

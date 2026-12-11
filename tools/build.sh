@@ -113,9 +113,9 @@ cp assets/CHEATS-NOTICE.txt build/romfs/
 cp assets/fonts/* build/romfs/
 aarch64-none-elf-g++ -std=gnu++17 -O2 -mcpu=cortex-a78c+crypto -mtp=soft -fPIE -ffunction-sections -fdata-sections -D__SWITCH__ -D__SWITCH2__ \
  -I"$NX/include" -I"$P2/include" -I"$P1/include" -I"$P1/include/freetype2" -I"$M/libretro-common/include" -I"$SMB/include" \
- -specs="$NX/switch.specs" -Wl,--gc-sections src/main.cpp src/render.cpp src/ns2_smb.cpp src/settings.cpp src/sd_copy.cpp src/save_states.cpp \
+ -specs="$NX/switch.specs" -Wl,--gc-sections src/main.cpp src/render.cpp src/ns2_smb.cpp src/settings.cpp src/sd_copy.cpp src/save_states.cpp src/artwork/artwork.cpp src/artwork/http.cpp src/artwork/gallery.cpp \
  -L"$P2/lib" -L"$P1/lib" -L"$NX/lib" -L"$SMB/lib" -Wl,--start-group \
- "$M/mupen64plus_next_libretro_libnx.a" build/parallel-core.o "$P2/lib/kaihen-jit.o" -lsmb2 -lfreetype -lharfbuzz -lpng16 -lbz2 -lz -lEGL -lGLESv2 -lglapi -ldrm_nouveau -lnx -lm -Wl,--end-group \
+ "$M/mupen64plus_next_libretro_libnx.a" build/parallel-core.o "$P2/lib/kaihen-jit.o" -lsmb2 -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lfreetype -lharfbuzz -lpng16 -lbz2 -lz -lEGL -lGLESv2 -lglapi -ldrm_nouveau -lnx -lm -Wl,--end-group \
  -o build/NS2xN64.elf
 version="$(cat VERSION)"
 [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[A-Za-z0-9]+$ && ${#version} -le 15 ]] || {

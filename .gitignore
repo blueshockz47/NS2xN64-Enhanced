@@ -5,3 +5,5 @@
 *.log
 /smb.conf
 /delivery/vendor-src/
+/artwork.conf
+__pycache__/

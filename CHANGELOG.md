@@ -14,3 +14,9 @@
 - Package for the canonical `/switch/NS2xN64/` install folder without shipping or migrating saves, settings or NAS credentials.
 - Retain the GBX-style library and pause menu, live Audio/FPS controls, two selectable cores, ten per-cartridge/core state slots, offline cheats and signed SMB2/3.
 - No changes to emulation, ROM compatibility policy or gameplay performance settings in this release cleanup.
+
+## v1.0.1-ART1 (hardware-test preview)
+
+- Load covers for SD and SMB libraries from local PNGs, a LAN HTTP export, or signed SMB. Match exact filenames and preserve nested paths.
+- Add a persistent, size-limited microSD cache and placeholder artwork. Fetch and decode off the UI thread; limit GPU texture residency and stop artwork work before play.
+- Scan nested SD and NAS ROM directories without changing save identity, core configuration, audio settings or the Stable release.

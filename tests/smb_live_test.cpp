@@ -13,10 +13,21 @@ int main(int argc,char** argv){
  assert(expected.size()==1024*1024);
  ns2smb::Config cfg{"127.0.0.1:1445","ROMS","N64","fixture","only-for-test",""};
  std::vector<std::string> files;
- assert(ns2smb::games(cfg,files)&&files.size()==2);
+ assert(ns2smb::games(cfg,files)&&files.size()==3&&files.back()=="Nested/Other.z64");
  std::vector<uint8_t> r;std::atomic<uint64_t> done{0},total{0};std::atomic<bool> cancel{false};
  assert(ns2smb::read_game(cfg,"Diagnostic.Z64",r,&done,&total,&cancel));
  assert(r==expected&&done==expected.size()&&total==expected.size());
+ assert(ns2smb::read_game(cfg,"Nested/Other.z64",r,&done,&total,&cancel)&&r==expected);
+ assert(!ns2smb::read_game(cfg,"Nested/../Diagnostic.Z64",r,&done,&total,&cancel));
+ assert(ns2smb::read_game(cfg,"Diagnostic.Z64",r,&done,&total,&cancel)&&r==expected);
+ ns2art::Bytes art;
+ using ns2art::Fetch;
+ assert(ns2smb::read_art(cfg,"Artwork/Nintendo 64/Nested/Other.png",art,cancel)==Fetch::Found);
+ ns2art::Image thumb;
+ assert(ns2art::decode(art,thumb)&&thumb.w==192&&thumb.rgba.front()==224);
+ for(const auto* name:{"../Other.png","Artwork/Nintendo 64/Nested/Missing.png","Artwork/Nintendo 64/Nested/Huge.png"})
+   assert(ns2smb::read_art(cfg,name,art,cancel)==Fetch::Missing&&art.empty());
+ assert(ns2smb::read_art(cfg,"Artwork/Nintendo 64/Nested/Other.png",art,std::atomic<bool>{true})==Fetch::Missing);
  char sd[]="/tmp/ns64-smb-copy-XXXXXX";
  assert(mkdtemp(sd));
  const std::string folder=std::string(sd)+"/n64";
@@ -31,5 +42,5 @@ int main(int argc,char** argv){
  assert(!ns2smb::read_game(cfg,"Corrupt.n64",r,&done,&total,&cancel)&&r.empty());
  cancel=true;
  assert(!ns2smb::read_game(cfg,"Diagnostic.Z64",r,&done,&total,&cancel)&&r.empty());
- puts("Authenticated signed SMB2 listing/read, byte-exact SD copy and no overwrite, invalid ROM and cancellation PASS");
+ puts("Authenticated signed SMB2 nested cartridge and cover reads, byte-exact SD copy and no overwrite, invalid ROM and cancellation PASS");
 }

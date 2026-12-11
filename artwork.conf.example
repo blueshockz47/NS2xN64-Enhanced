@@ -1,0 +1,15 @@
+# Copy to /switch/NS2xN64/artwork.conf only to override auto detection.
+# Default: use the host and credentials from the emulator's NAS / SMB settings.
+enabled=1
+# Set to the NAS's IP/hostname if you want HTTP artwork without SMB setup.
+nas_host=
+# Uses your existing SMB ROM share when this is blank.
+smb_share=
+smb_directory=Artwork
+# Blank: http://<nas_host>:8095. No paths, userinfo, or passwords.
+http_base=
+http_root=covers
+# Blank: use the emulator's platform slug (n64 here).
+http_platform=
+# Opt in only when all filenames are unique across subfolders.
+flat_fallback=0

@@ -55,3 +55,17 @@ The `VERSION` file sets the KaiHEN tile version. Verify the resulting NRO metada
 - ParaLLEl host harness: `--alt-display-1fit` to `--alt-display-5fit`, or corresponding `full` variants. Options are ordered by internal resolution. Mupen host harness: `--hd720`, `--hd960`, or `--hd1080`.
 - `tests/gl_refresh_test.cpp` uses real GLES framebuffer setup and reads back representative scene and UI pixels. It covers framebuffer allocation and both presentation paths, but does not benchmark console FPS.
 - `tools/test.sh` includes the audio batch-continuity, tone-error, output-rate and old/new preference coverage.
+
+## ART1 artwork regression
+
+Run `tools/test-artwork.sh` (development headers for libcurl/libpng). For the
+signed SMB fixture described above, additionally compile
+`src/artwork/artwork.cpp` and link libpng. The fixture uses no external
+network, real NAS or commercial artwork. To run the EGL gallery fixture,
+compile `tests/artwork_gl_test.cpp src/render.cpp src/artwork/gallery.cpp
+src/artwork/artwork.cpp` with `-std=c++17 -DNS64_HOST -Isrc -pthread`, FreeType
+include flags and the host EGL/GLESv2/FreeType/libpng link flags. From the
+checkout run `EGL_PLATFORM=surfaceless python3 tests/artwork_fixture.py
+/path/to/gallery-test /tmp/gallery-fixtures`. For the full frontend host
+harness described above, also link the artwork sources, libpng and pthread.
+Configuration and reuse instructions are in [ARTWORK.md](ARTWORK.md).
