@@ -4,39 +4,84 @@
   <img src="assets/icon.jpg" width="160" alt="NS2xN64 app icon" />
 </p>
 
-Nintendo 64 emulation for **Nintendo Switch 2**, with the SwitchNest Liquid Glass interface and a game library that works with SD cards and NAS shares.
+A dual-core Nintendo 64 emulator for **Nintendo Switch 2** with the GBX-style Liquid Glass library and pause menu. This repository contains the matching source for **v1.0.0-Stable**. The release kit is prepared for a final Switch 2 smoke test before publication.
 
-**Current test build: v0.1.8 Preview.** [Preview source and setup guide](https://github.com/blueshockz47/NS2xN64-Enhanced/tree/feature/core-lab). The features below are available on that branch. The default branch keeps the earlier single-core build; this preview is not a stable release.
+## Install
 
-## Features
+1. Back up the SD app folder. Merge the install ZIP into the SD root, replacing only `switch/NS2xN64/NS2xN64.nro`. Keep your saves and settings. Archive old preview NROs off the SD card to avoid duplicate tiles.
+2. Put legally obtained uncompressed `.z64`, `.v64`, or `.n64` cartridges in `roms/n64/`.
+3. Launch through your compatible Switch 2 homebrew environment. **A** opens game options. Choose **A · Launch game** for SD or **X · Launch game** for NAS. No cartridge images are included.
 
-| Area | What’s included in v0.1.8 |
+## NAS
+
+Open **NAS → Y Settings** (or **Y → L** from the SD library). Enter the NAS IPv4 address, share, optional folder, username, password, and optional domain. Pick **Save NAS settings**. The system keyboard masks the password and the page never displays it. The app saves the details in `switch/NS2xN64/smb.conf` on your SD card; do not share that file. Use a dedicated read-only account on a trusted local network.
+
+- Use **ZL/ZR** to switch tabs; NAS refreshes on entry. Press **X** to retry. From All Games, **ZL** jumps directly to NAS.
+- SMB2/3 is authenticated and signed; guest access and SMB1 are not supported. Use an IPv4 address, not a hostname.
+- Select a NAS title with **A**. Press **X · Launch game** to load it into RAM without keeping an SD copy, or **Y · Copy to SD** to save it to `roms/n64/` for offline play. **B** goes back or cancels an active transfer. Copy refuses to overwrite an existing title. Return to **All Games** to find the offline copy.
+- The NAS is not accessed during play. Cartridge saves remain on SD and share a save identity across sources and byte orders.
+
+## Controls
+
+| Switch 2 | N64 or frontend |
 |---|---|
-| **Emulation** | **ParaLLEl-N64 + Glide64** by default, with **Mupen64Plus-Next + GLideN64** selectable. Auto JIT falls back to the interpreter when unavailable; Safe interpreter is also selectable. |
-| **Video & audio** | ParaLLEl renders at **1× (320×240)** or **2× (640×480)** with a separate fullscreen toggle. Mupen offers Performance, Original and Full Screen 2× presets. Optional FPS counter, stereo audio and mute. |
-| **Library** | List and grid views, SD-only All Games, Favourites, Recent, and a dedicated NAS tab. Search with the touchscreen or **−**. Hold **L/R** to page quickly. Press **B** twice to exit. |
-| **Interface** | NS2xPCSX-style button placement, a controller badge that follows your input, and optional moving XMB-style waves. General Settings is grouped into Emulation, Game Display and Interface. |
-| **NAS / SMB** | Signed SMB2/3 with in-app setup and auto-refresh on entering the NAS tab. Launch into RAM without keeping an SD copy, or copy to SD without overwriting an existing file. |
-| **Controllers** | Local multiplayer in supported games with two sideways Joy-Con. Remap N64 A, B, Z, L, R and Start under **Settings → Controllers**. |
-| **Saves** | Regular cartridge saves and **10 save-state slots per game and core**. Loads and overwrites require confirmation; loading a state preserves current cartridge-save memory. |
-| **Offline cheats** | **6,256 supported entries across 528 ROM versions**, plus custom GameShark patch files. Cheats start off; an enabled cheat or patch pauses saving and disables save states for that session. |
+| A / B | N64 A / B |
+| + | N64 Start |
+| Left stick / D-pad | N64 stick / D-pad |
+| Right stick | C buttons |
+| L / R | N64 L / R |
+| ZL or ZR | N64 Z |
+| Y in library | Open Settings |
+| RS click in library | Toggle Favourite for the selected SD game |
+| L3 + R3 in game | Click both sticks to open the game menu (− also works) |
+| ZL / ZR in library | Cycle All Games (SD), Favourites, Recent, NAS |
+| L / R in library | Page through the library (hold to repeat) |
+| − / + in library | Search (also tap search bar) / switch List and Grid |
+| B twice in library | Exit |
+| D-pad / A in game menu | Navigate / select |
+| B in game menu | Resume |
 
-## Getting started
+## Settings
 
-1. Place `NS2xN64.nro` in `switch/NS2xN64/` on the SD card. When updating, replace only the NRO and keep your saves and settings.
-2. Put your own uncompressed `.z64`, `.v64`, or `.n64` files in `roms/n64/`. No commercial games are included.
-3. Launch through your compatible Switch 2 homebrew environment. Press **A** on a game for launch options or **A → L** for offline cheats.
-4. In a game, click **L3 + R3** to open the pause menu. Select **Save / Load State**; **X** saves and **Y** loads. The same shortcut is shown briefly when a game starts.
+- **General → Game Display:** **ParaLLEl-N64 + Glide64** defaults to **1× (320×240), 4:3**. Choose **Render resolution → 2×** for a real 640×480 render target. **Fullscreen** is separate and stretches either resolution to fill the screen. An existing explicit core preference is kept. **Mupen64Plus-Next + GLideN64** remains selectable and supports Performance (320×240), Original (640×480), and Full Screen 2× (1280×960). Changes take effect at the next launch.
+- **General → Emulation:** Auto JIT checks availability using the installed loader's supported API; Safe interpreter stays available. Pause to see the active CPU mode and emulation pace. No loader or firmware changes are performed.
+- **General → Interface / FPS counter:** Off by default. When on, it reports how many game video frames the core submits per second. It does not force the game to run at 60 FPS.
+- **General → Interface / Moving XMB waves:** On by default; turn motion off in Display for a static background.
+- **Audio:** Stereo is on by default and can be muted. Regional tempo is preserved. The front end resamples to the console's reported rate (normally 48 kHz) and primes six 512-frame blocks.
+- **Controllers:** Use **Button mapping** to reassign N64 A, B, Z, L, R and Start, or press **X** there to restore defaults. The layout applies to both players without changing library buttons. Choose **Pair Two Joy-Con** and press **SL + SR** on each sideways Joy-Con. Only games with built-in local multiplayer use the second controller. The app maps each analog stick independently. On a single Joy-Con, hold **SL + SR** and click the stick to pause. To use the C buttons, hold the stick click and use the face buttons.
 
-For NAS setup, open the **NAS** tab and press **Y**. Use an IPv4 address and a dedicated, read-only SMB account. [See the full controls and NAS guide](https://github.com/blueshockz47/NS2xN64-Enhanced/blob/feature/core-lab/README.md).
+ParaLLEl uses the existing `switch/NS2xN64/lab-saves/` slot. Mupen continues to use `saves/`. Choosing a core never migrates or deletes the other core's saves.
 
-## Test status
+## Save states
 
-Native Switch 2 compilation and computer tests passed. Both cores saved and loaded states after restarting on the host. Compatibility, audio, and two-player pairing in this exact build still need physical Switch 2 testing.
+1. In a game, click **L3 + R3**, select **Save / Load State** and choose one of ten slots with the D-pad. A sideways Joy-Con opens the game menu with **SL + SR + stick click**.
+2. **X** saves to the highlighted slot. Press **X** again to replace an occupied slot; **B** cancels. **Y**, then **Y** again, loads a saved slot. **B** returns to the pause menu.
+3. States are separate from regular cartridge saves and live under `switch/NS2xN64/states/`. Each exact cartridge and core has its own slots, shared between SD and NAS. Loading a state restores gameplay but preserves current cartridge-save memory. Keep using the game's own save system for long-term saves.
 
-## License and credits
+States are off during cheat/patch sessions. Saved data is checked for its ROM, core, size and integrity before loading. A verified replacement keeps the last version of that slot as a recovery copy; the app offers it when the current file is missing. States from other emulators and manual state-file imports are unsupported.
 
-The NS2xN64 frontend is licensed under [GPL-2.0-or-later](LICENSE). Third-party components retain their own licenses. Thanks to the teams behind ParaLLEl-N64, Mupen64Plus-Next, GLideN64, and libsmb2; to Gent for the [GPL-licensed cheats catalog](https://github.com/mupen64plus/mupen64plus-core/blob/f215da56a150683005813e6795ed473a4d45bf2f/data/mupencheat.txt); and to the contributors credited in the [preview documentation](https://github.com/blueshockz47/NS2xN64-Enhanced/blob/feature/core-lab/README.md#build-and-credits). Not affiliated with Nintendo.
+## Offline patches
+
+In a game's options popup, choose **L · Offline cheats**. The built-in catalog contains **6,256 supported entries across 528 ROM identities**, matched to both header checksums and region. No internet is needed. **A** enables one selected code, **X** launches and **B** goes back. Cheats default off every launch. The catalog is derived from [Gent's GPL-licensed Mupen64Plus database](https://github.com/mupen64plus/mupen64plus-core/blob/f215da56a150683005813e6795ed473a4d45bf2f/data/mupencheat.txt); variable codes and unsupported types are filtered out.
+
+For a separate custom patch, use **(+) Patch** in the game's options. A modified session can read existing cartridge saves but cannot write them. A mismatched ROM ID blocks a patched launch.
+
+Place `<exact cartridge filename>.patch` in `switch/NS2xN64/patches/` (also works with the same filename on NAS). The first line is the ROM ID, generated with `python3 tools/patch_id.py <rom path>`. Below it, put one GameShark code per line, in `AAAAAAAA VVVV` format. Only constant writes of type **80** (byte) and **81** (aligned halfword) to base N64 RDRAM are accepted, up to 32 entries. No conditional or other code types are supported. For development, generate an original diagnostic cartridge with `python3 tests/make_cart.py build/diagnostic.z64` after creating the build directory.
+
+## Verification
+
+The release rebuild keeps the GBX Menu gameplay code, core pins, defaults and save paths unchanged. See [VERIFICATION.md](VERIFICATION.md) for the automated results and the remaining physical-console smoke test. Do not infer universal game compatibility or a 60 FPS guarantee.
+
+## Build and credits
+
+Run `bash tools/build.sh` with devkitA64, the Ounce Switch 2 SDK, and their Switch/Switch 2 portlibs installed. `DEVKITPRO` defaults to `/opt/devkitpro`. The build output is `dist/NS2xN64.nro`; use `NS64_BUNDLED_SOURCES=1` to build from the checksum-verified archives included in the source kit without Git fetches. Run `bash tools/test.sh` for ROM/SMB parser and audio unit tests. See [DEVELOPMENT.md](DEVELOPMENT.md) for diagnostic/SMB testing.
+
+- [Mupen64Plus-Next](https://github.com/libretro/mupen64plus-libretro-nx), including GLideN64, for emulation and rendering.
+- Selected rendering and ARM64 JIT changes adapted from [RetroArch for Switch 2 core patch](https://github.com/NerdsMcGee/retroarch-s2/blob/424b87a773a5e6122903302d84abe5f22fe03cd2/switch2/patches/libretro-mupen64plus_next.patch), with project-specific lifecycle checks.
+- [ParaLLEl-N64](https://github.com/libretro/parallel-n64/tree/c994dee138110a7386e3539d94222c14730a2a50), including the Glide64 renderer.
+- [libsmb2](https://github.com/sahlberg/libsmb2) for signed network reads.
+- Open Sans is an unmodified font asset with its own license under `assets/fonts/`.
+- NS2xN64 frontend is GPL-2.0-or-later; bundled components retain their original licenses. Not affiliated with Nintendo.
 
 ## Support
 

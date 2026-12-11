@@ -4,3 +4,4 @@
 /test-data/
 *.log
 /smb.conf
+/delivery/vendor-src/

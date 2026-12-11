@@ -1,0 +1,6 @@
+NS2xN64: offline GameShark catalog
+Source: https://github.com/mupen64plus/mupen64plus-core/blob/f215da56a150683005813e6795ed473a4d45bf2f/data/mupencheat.txt
+Copyright (C) 2008 Gent. The upstream file states that Gent granted permission to relicense under GPL-2.0-or-later.
+NS2xN64 filters and reformats that source to support bounded, fixed-value GameShark codes only.
+The complete corresponding source is provided with the NS2xN64 source kit or can be retrieved by the pinned build script.
+See the included GPL license and upstream source for terms.

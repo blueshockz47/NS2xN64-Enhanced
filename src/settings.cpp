@@ -55,6 +55,56 @@ bool readAutoJit(const std::string& path){
  std::string data;return !readBounded(path,data)||data!="safe\n";
 }
 bool writeAutoJit(const std::string& path,bool enabled){return store(path,enabled?"auto\n":"safe\n");}
+bool readAltCore(const std::string& path){
+ std::string data;return !readBounded(path,data)||data!="mupen-next\n";
+}
+bool writeAltCore(const std::string& path,bool enabled){return store(path,enabled?"parallel-lab\n":"mupen-next\n");}
+void readOptions(const std::string& path,bool& fps,bool& sound){
+ std::string data;fps=false;sound=true;
+ if(readBounded(path,data)&&data.size()==3&&(data[0]=='0'||data[0]=='1')&&(data[1]=='0'||data[1]=='1')&&data[2]=='\n'){
+   fps=data[0]=='1';sound=data[1]=='1';
+ }
+}
+bool writeOptions(const std::string& path,bool fps,bool sound){
+ return store(path,std::string{fps?'1':'0',sound?'1':'0','\n'});
+}
+std::vector<std::string> readList(const std::string& path,size_t limit){
+ std::string data;std::vector<std::string> out;
+ if(readBounded(path,data)){
+   size_t start=0;
+   for(size_t end;out.size()<limit&&(end=data.find('\n',start))!=data.npos;start=end+1){
+     auto key=data.substr(start,end-start);
+     if(key.size()==16&&key.find_first_not_of("0123456789abcdef")==key.npos)out.push_back(std::move(key));
+   }
+ }
+ return out;
+}
+bool writeList(const std::string& path,const std::vector<std::string>& values){
+ std::string data;
+ for(const auto& key:values){if(key.size()!=16||key.find_first_not_of("0123456789abcdef")!=key.npos)return false;data+=key+'\n';}
+ return data.size()<4097&&store(path,data);
+}
+Presentation readPresentation(const std::string& path){
+ std::string data;
+ if(!readBounded(path,data)||data.size()!=4||data[3]!='\n'||data.substr(0,3).find_first_not_of("01")!=std::string::npos)return {};
+ return {data[0]=='1',data[1]=='1',data[2]=='1'};
+}
+bool writePresentation(const std::string& path,Presentation p){
+ return store(path,std::string{p.alt2x?'1':'0',p.altFull?'1':'0',p.motion?'1':'0','\n'});
+}
+Controls readControls(const std::string& path){
+ std::string data;
+ if(!readBounded(path,data)||data.size()!=7||data.back()!='\n'||data.substr(0,6).find_first_not_of("0123456789")!=std::string::npos)return defaultControls;
+ Controls m{};
+ for(size_t i=0;i<m.size();++i)m[i]=unsigned(data[i]-'0');
+ return validControls(m)?m:defaultControls;
+}
+bool writeControls(const std::string& path,const Controls& m){
+ if(!validControls(m))return false;
+ std::string data;
+ for(const auto a:m)data.push_back(char('0'+a));
+ return store(path,data+'\n');
+}
 bool readSmb(const std::string& path,ns2smb::Config& out){
  std::string data;return readBounded(path,data)&&ns2smb::parse(data,out);
 }
